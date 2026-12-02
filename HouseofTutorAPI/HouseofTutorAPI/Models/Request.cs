@@ -14,6 +14,8 @@ public partial class Request
     public int? CourseId { get; set; }
 
     public DateTime? RequestDate { get; set; }
+    // Original class date before rescheduling
+    public DateOnly? OriginalClassDate { get; set; }
 
     public string? Status { get; set; }
 

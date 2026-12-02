@@ -369,14 +369,81 @@ public partial class HouseofTutorContext : DbContext
                 .HasColumnName("status");
         });
 
+        //modelBuilder.Entity<Request>(entity =>
+        //{
+        //    entity.HasKey(e => e.RequestId).HasName("PK__Request__18D3B90F0E2221AE");
+
+        //    entity.ToTable("Request");
+
+        //    entity.Property(e => e.RequestId).HasColumnName("request_id");
+        //    entity.Property(e => e.ClassDate).HasColumnName("class_date");
+        //    entity.Property(e => e.CourseId).HasColumnName("course_id");
+        //    entity.Property(e => e.Day)
+        //        .HasMaxLength(20)
+        //        .IsUnicode(false)
+        //        .HasColumnName("day");
+        //    entity.Property(e => e.LearningDuration).HasColumnName("learning_duration");
+        //    entity.Property(e => e.LearningDurationUnit)
+        //        .HasMaxLength(20)
+        //        .IsUnicode(false)
+        //        .HasColumnName("learning_duration_unit");
+        //    entity.Property(e => e.LearningMode)
+        //        .HasMaxLength(20)
+        //        .IsUnicode(false)
+        //        .HasColumnName("learning_mode");
+        //    entity.Property(e => e.ParentRequestId).HasColumnName("parent_request_id");
+        //    entity.Property(e => e.RequestDate)
+        //        .HasDefaultValueSql("(getdate())")
+        //        .HasColumnType("datetime")
+        //        .HasColumnName("request_date");
+        //    entity.Property(e => e.RequestGroupId).HasColumnName("request_group_id");
+        //    entity.Property(e => e.RequestType)
+        //        .HasMaxLength(50)
+        //        .IsUnicode(false)
+        //        .HasColumnName("request_type");
+        //    entity.Property(e => e.ResponseDeadline)
+        //        .HasColumnType("datetime")
+        //        .HasColumnName("response_deadline");
+        //    entity.Property(e => e.Status)
+        //        .HasMaxLength(50)
+        //        .IsUnicode(false);
+        //    entity.Property(e => e.StudentId).HasColumnName("student_id");
+        //    entity.Property(e => e.StudyGroupId).HasColumnName("study_group_id");
+        //    entity.Property(e => e.Time)
+        //        .HasMaxLength(100)
+        //        .IsUnicode(false);
+        //    entity.Property(e => e.TutorId).HasColumnName("tutor_id");
+        //    entity.Property(e => e.TutorSequence).HasColumnName("tutor_sequence");
+
+        //    entity.HasOne(d => d.Course).WithMany(p => p.Requests)
+        //        .HasForeignKey(d => d.CourseId)
+        //        .HasConstraintName("FK__Request__course___7EF6D905");
+
+        //    entity.HasOne(d => d.RequestGroup).WithMany(p => p.Requests)
+        //        .HasForeignKey(d => d.RequestGroupId)
+        //        .HasConstraintName("FK__Request__request__7C1A6C5A");
+
+        //    entity.HasOne(d => d.Student).WithMany(p => p.Requests)
+        //        .HasForeignKey(d => d.StudentId)
+        //        .HasConstraintName("FK__Request__student__7D0E9093");
+
+        //    entity.HasOne(d => d.StudyGroup).WithMany(p => p.Requests)
+        //        .HasForeignKey(d => d.StudyGroupId)
+        //        .HasConstraintName("FK__Request__study_g__7FEAFD3E");
+
+        //    entity.HasOne(d => d.Tutor).WithMany(p => p.Requests)
+        //        .HasForeignKey(d => d.TutorId)
+        //        .HasConstraintName("FK__Request__tutor_i__7E02B4CC");
+        //});
         modelBuilder.Entity<Request>(entity =>
         {
-            entity.HasKey(e => e.RequestId).HasName("PK__Request__18D3B90F0E2221AE");
+            entity.HasKey(e => e.RequestId).HasName("PK__Request__18D3B90F519F4A7A");
 
             entity.ToTable("Request");
 
             entity.Property(e => e.RequestId).HasColumnName("request_id");
             entity.Property(e => e.ClassDate).HasColumnName("class_date");
+            entity.Property(e => e.OriginalClassDate).HasColumnName("original_class_date");
             entity.Property(e => e.CourseId).HasColumnName("course_id");
             entity.Property(e => e.Day)
                 .HasMaxLength(20)
@@ -417,24 +484,25 @@ public partial class HouseofTutorContext : DbContext
 
             entity.HasOne(d => d.Course).WithMany(p => p.Requests)
                 .HasForeignKey(d => d.CourseId)
-                .HasConstraintName("FK__Request__course___7EF6D905");
+                .HasConstraintName("FK__Request__course___5FB337D6");
 
             entity.HasOne(d => d.RequestGroup).WithMany(p => p.Requests)
                 .HasForeignKey(d => d.RequestGroupId)
-                .HasConstraintName("FK__Request__request__7C1A6C5A");
+                .HasConstraintName("FK_Request_RequestGroup");
 
             entity.HasOne(d => d.Student).WithMany(p => p.Requests)
                 .HasForeignKey(d => d.StudentId)
-                .HasConstraintName("FK__Request__student__7D0E9093");
+                .HasConstraintName("FK__Request__student__5DCAEF64");
 
             entity.HasOne(d => d.StudyGroup).WithMany(p => p.Requests)
                 .HasForeignKey(d => d.StudyGroupId)
-                .HasConstraintName("FK__Request__study_g__7FEAFD3E");
+                .HasConstraintName("FK_Request_Study_Group");
 
             entity.HasOne(d => d.Tutor).WithMany(p => p.Requests)
                 .HasForeignKey(d => d.TutorId)
-                .HasConstraintName("FK__Request__tutor_i__7E02B4CC");
+                .HasConstraintName("FK__Request__tutor_i__5EBF139D");
         });
+
 
         modelBuilder.Entity<RequestCoursePlan>(entity =>
         {

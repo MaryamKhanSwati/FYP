@@ -1,4 +1,3 @@
-
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -17,7 +16,6 @@ class TutorHome extends StatefulWidget {
 }
 
 class _TutorHomeState extends State<TutorHome> {
-
   final List<String> days = [
     "Mon",
     "Tue",
@@ -54,6 +52,14 @@ class _TutorHomeState extends State<TutorHome> {
 
   int selectedIndex = 0;
 
+  static const Color primaryColor = Color(0xFF00897B);
+  static const Color pageColor = Color(0xFFF4F7F8);
+  static const Color bookedColor = Color(0xFFE05252);
+  static const Color rescheduledColor = Color(0xFFE5A323);
+  static const Color availableColor = Color(0xFF239B72);
+
+  int get selectedCount => selectedKeys.length;
+
   @override
   void initState() {
     super.initState();
@@ -66,10 +72,7 @@ class _TutorHomeState extends State<TutorHome> {
 
   bool isSlotAvailable(String key) {
     final String status =
-        scheduleData[key]?["slot_status"]
-                ?.toString()
-                .toLowerCase() ??
-            "";
+        scheduleData[key]?["slot_status"]?.toString().toLowerCase() ?? "";
 
     return status != "red" && status != "yellow";
   }
@@ -94,18 +97,14 @@ class _TutorHomeState extends State<TutorHome> {
         final decoded = jsonDecode(response.body);
 
         final Set<String> loadedSelectedKeys = {};
-
         final Map<String, dynamic> loadedScheduleData = {};
 
         if (decoded is List) {
           for (final item in decoded) {
             if (item is! Map) continue;
 
-            final String day =
-                item["day"]?.toString().trim() ?? "";
-
-            final String time =
-                item["time"]?.toString().trim() ?? "";
+            final String day = item["day"]?.toString().trim() ?? "";
+            final String time = item["time"]?.toString().trim() ?? "";
 
             if (day.isEmpty || time.isEmpty) {
               continue;
@@ -119,10 +118,7 @@ class _TutorHomeState extends State<TutorHome> {
             loadedScheduleData[key] = scheduleItem;
 
             final String status =
-                scheduleItem["slot_status"]
-                        ?.toString()
-                        .toLowerCase() ??
-                    "";
+                scheduleItem["slot_status"]?.toString().toLowerCase() ?? "";
 
             // Booked / Rescheduled slots are NOT selected.
             // Only available slots are selected.
@@ -180,10 +176,7 @@ class _TutorHomeState extends State<TutorHome> {
     final String key = "${day}_$time";
 
     final String status =
-        scheduleData[key]?["slot_status"]
-                ?.toString()
-                .toLowerCase() ??
-            "";
+        scheduleData[key]?["slot_status"]?.toString().toLowerCase() ?? "";
 
     // BOOKED
     if (status == "red") {
@@ -230,38 +223,33 @@ class _TutorHomeState extends State<TutorHome> {
   void onDayTap(String day) {
     if (isSaving) return;
 
-    setState(() {
+    // Get all available slots for selected day.
+    final List<String> dayKeys = times
+        .map((time) => "${day}_$time")
+        .where((key) => isSlotAvailable(key))
+        .toList();
 
-      // Get all available slots for selected day.
-      final List<String> dayKeys = times
-          .map((time) => "${day}_$time")
-          .where((key) => isSlotAvailable(key))
-          .toList();
-
-      if (dayKeys.isEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              "No available slots for this day",
-            ),
-            backgroundColor: Colors.orange,
+    if (dayKeys.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            "No available slots for this day",
           ),
-        );
-        return;
-      }
-
-      // Check whether all available slots are selected.
-      final bool allSelected = dayKeys.every(
-        (key) => selectedKeys.contains(key),
+          backgroundColor: Colors.orange,
+        ),
       );
+      return;
+    }
 
+    // Check whether all available slots are selected.
+    final bool allSelected =
+        dayKeys.every((key) => selectedKeys.contains(key));
+
+    setState(() {
       if (allSelected) {
-
         // Unselect all available slots for this day.
         selectedKeys.removeAll(dayKeys);
-
       } else {
-
         // Select all available slots for this day.
         selectedKeys.addAll(dayKeys);
       }
@@ -277,42 +265,65 @@ class _TutorHomeState extends State<TutorHome> {
   void onTimeTap(String time) {
     if (isSaving) return;
 
-    setState(() {
+    // Get all available slots for selected time.
+    final List<String> timeKeys = days
+        .map((day) => "${day}_$time")
+        .where((key) => isSlotAvailable(key))
+        .toList();
 
-      // Get all available slots for selected time.
-      final List<String> timeKeys = days
-          .map((day) => "${day}_$time")
-          .where((key) => isSlotAvailable(key))
-          .toList();
-
-      if (timeKeys.isEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              "No available slots for this time",
-            ),
-            backgroundColor: Colors.orange,
+    if (timeKeys.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            "No available slots for this time",
           ),
-        );
-        return;
-      }
-
-      // Check whether all available slots are selected.
-      final bool allSelected = timeKeys.every(
-        (key) => selectedKeys.contains(key),
+          backgroundColor: Colors.orange,
+        ),
       );
+      return;
+    }
 
+    // Check whether all available slots are selected.
+    final bool allSelected =
+        timeKeys.every((key) => selectedKeys.contains(key));
+
+    setState(() {
       if (allSelected) {
-
         // Unselect this time across all days.
         selectedKeys.removeAll(timeKeys);
-
       } else {
-
         // Select this time across all days.
         selectedKeys.addAll(timeKeys);
       }
     });
+  }
+
+  // =====================================================
+  // CHECK DAY HEADER SELECTION
+  // =====================================================
+
+  bool isDayFullySelected(String day) {
+    final List<String> availableKeys = times
+        .map((time) => "${day}_$time")
+        .where((key) => isSlotAvailable(key))
+        .toList();
+
+    return availableKeys.isNotEmpty &&
+        availableKeys.every(selectedKeys.contains);
+  }
+
+  // =====================================================
+  // CHECK TIME HEADER SELECTION
+  // =====================================================
+
+  bool isTimeFullySelected(String time) {
+    final List<String> availableKeys = days
+        .map((day) => "${day}_$time")
+        .where((key) => isSlotAvailable(key))
+        .toList();
+
+    return availableKeys.isNotEmpty &&
+        availableKeys.every(selectedKeys.contains);
   }
 
   // =====================================================
@@ -323,28 +334,25 @@ class _TutorHomeState extends State<TutorHome> {
     final String key = "${day}_$time";
 
     final String status =
-        scheduleData[key]?["slot_status"]
-                ?.toString()
-                .toLowerCase() ??
-            "";
+        scheduleData[key]?["slot_status"]?.toString().toLowerCase() ?? "";
 
     // Booked
     if (status == "red") {
-      return Colors.red;
+      return bookedColor;
     }
 
     // Rescheduled
     if (status == "yellow") {
-      return Colors.amber;
+      return rescheduledColor;
     }
 
     // Available / selected
     if (selectedKeys.contains(key)) {
-      return Colors.green;
+      return availableColor;
     }
 
     // Empty
-    return Colors.grey.shade300;
+    return const Color(0xFFE9EEF0);
   }
 
   // =====================================================
@@ -355,22 +363,19 @@ class _TutorHomeState extends State<TutorHome> {
     final String key = "${day}_$time";
 
     final String status =
-        scheduleData[key]?["slot_status"]
-                ?.toString()
-                .toLowerCase() ??
-            "";
+        scheduleData[key]?["slot_status"]?.toString().toLowerCase() ?? "";
 
     if (status == "red") {
       return const Icon(
-        Icons.lock,
+        Icons.lock_rounded,
         color: Colors.white,
-        size: 15,
+        size: 14,
       );
     }
 
     if (status == "yellow") {
       return const Icon(
-        Icons.schedule,
+        Icons.schedule_rounded,
         color: Colors.white,
         size: 15,
       );
@@ -378,7 +383,7 @@ class _TutorHomeState extends State<TutorHome> {
 
     if (selectedKeys.contains(key)) {
       return const Icon(
-        Icons.check,
+        Icons.check_rounded,
         color: Colors.white,
         size: 16,
       );
@@ -403,11 +408,8 @@ class _TutorHomeState extends State<TutorHome> {
         continue;
       }
 
-      final String day =
-          key.substring(0, separatorIndex);
-
-      final String time =
-          key.substring(separatorIndex + 1);
+      final String day = key.substring(0, separatorIndex);
+      final String time = key.substring(separatorIndex + 1);
 
       if (day.isEmpty || time.isEmpty) {
         continue;
@@ -415,10 +417,7 @@ class _TutorHomeState extends State<TutorHome> {
 
       // Do not send booked / rescheduled slots.
       final String status =
-          scheduleData[key]?["slot_status"]
-                  ?.toString()
-                  .toLowerCase() ??
-              "";
+          scheduleData[key]?["slot_status"]?.toString().toLowerCase() ?? "";
 
       if (status == "red" || status == "yellow") {
         continue;
@@ -644,7 +643,7 @@ class _TutorHomeState extends State<TutorHome> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFF5F7FA),
+      backgroundColor: pageColor,
 
       // =================================================
       // APP BAR
@@ -675,9 +674,7 @@ class _TutorHomeState extends State<TutorHome> {
           mainAxisSize: MainAxisSize.min,
           children: [
             buildLogo(),
-
             const SizedBox(width: 8),
-
             const Text(
               "House of Tutor",
               style: TextStyle(
@@ -712,74 +709,147 @@ class _TutorHomeState extends State<TutorHome> {
       body: SafeArea(
         child: Column(
           children: [
-            const SizedBox(height: 15),
+            const SizedBox(height: 18),
 
             // TITLE
             Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: 16,
-              ),
-              child: Column(
+              padding: const EdgeInsets.symmetric(horizontal: 18),
+              child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text(
-                    "Select Availability",
-                    style: TextStyle(
-                      fontSize: 22,
-                      fontWeight: FontWeight.bold,
-                      color: Colors.black87,
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          "Manage Availability",
+                          style: TextStyle(
+                            fontSize: 23,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF202B33),
+                          ),
+                        ),
+                        const SizedBox(height: 5),
+                        Text(
+                          "Choose the hours when students can book your classes.",
+                          style: TextStyle(
+                            fontSize: 13,
+                            height: 1.4,
+                            color: Colors.blueGrey.shade600,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-
-                  const SizedBox(height: 4),
-
-                  Text(
-                    "Tap slots to update your weekly teaching schedule.",
-                    style: TextStyle(
-                      fontSize: 13,
-                      color: Colors.grey.shade600,
+                  const SizedBox(width: 10),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 9,
+                    ),
+                    decoration: BoxDecoration(
+                      color: primaryColor.withOpacity(0.09),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Column(
+                      children: [
+                        Text(
+                          "$selectedCount",
+                          style: const TextStyle(
+                            color: primaryColor,
+                            fontSize: 19,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        Text(
+                          "Selected",
+                          style: TextStyle(
+                            color: primaryColor.withOpacity(0.9),
+                            fontSize: 10,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ],
               ),
             ),
 
-            const SizedBox(height: 15),
+            const SizedBox(height: 16),
 
             // =================================================
             // LEGEND
             // =================================================
 
             Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: 10,
+              padding: const EdgeInsets.symmetric(horizontal: 18),
+              child: Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 12,
+                ),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: const Color(0xFFE7ECEF)),
+                ),
+                child: Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  runSpacing: 10,
+                  spacing: 12,
+                  children: [
+                    _legendItem(
+                      color: availableColor,
+                      label: "Available",
+                    ),
+                    _legendItem(
+                      color: bookedColor,
+                      label: "Booked",
+                    ),
+                    _legendItem(
+                      color: rescheduledColor,
+                      label: "Rescheduled",
+                    ),
+                    _legendItem(
+                      color: const Color(0xFFE9EEF0),
+                      label: "Not selected",
+                      outlined: true,
+                    ),
+                  ],
+                ),
               ),
+            ),
+
+            const SizedBox(height: 12),
+
+            // SELECTION INSTRUCTIONS
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 18),
               child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  _legendItem(
-                    color: Colors.green,
-                    label: "Available",
+                  const Icon(
+                    Icons.touch_app_outlined,
+                    size: 16,
+                    color: primaryColor,
                   ),
-
-                  const SizedBox(width: 13),
-
-                  _legendItem(
-                    color: Colors.red,
-                    label: "Booked",
-                  ),
-
-                  const SizedBox(width: 13),
-
-                  _legendItem(
-                    color: Colors.amber,
-                    label: "Rescheduled",
+                  const SizedBox(width: 7),
+                  Expanded(
+                    child: Text(
+                      "Tap a day to select its hours, or tap a time to select it for every day.",
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: Colors.blueGrey.shade700,
+                        height: 1.3,
+                      ),
+                    ),
                   ),
                 ],
               ),
             ),
 
-            const SizedBox(height: 14),
+            const SizedBox(height: 12),
 
             // =================================================
             // SCHEDULE TABLE
@@ -787,185 +857,240 @@ class _TutorHomeState extends State<TutorHome> {
 
             Expanded(
               child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                ),
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
                 child: Container(
                   decoration: BoxDecoration(
                     color: Colors.white,
-                    borderRadius: BorderRadius.circular(16),
+                    borderRadius: BorderRadius.circular(18),
                     border: Border.all(
-                      color: Colors.grey.shade200,
+                      color: const Color(0xFFE5EAED),
                     ),
                     boxShadow: [
                       BoxShadow(
-                        color: Colors.black.withOpacity(0.03),
-                        blurRadius: 8,
-                        offset: const Offset(0, 2),
+                        color: Colors.black.withOpacity(0.035),
+                        blurRadius: 12,
+                        offset: const Offset(0, 4),
                       ),
                     ],
                   ),
-
                   child: ClipRRect(
-                    borderRadius: BorderRadius.circular(16),
-
+                    borderRadius: BorderRadius.circular(18),
                     child: isLoading
                         ? const Center(
                             child: CircularProgressIndicator(
-                              color: Color(0xFF009688),
+                              color: primaryColor,
                             ),
                           )
-
                         : LayoutBuilder(
                             builder: (context, constraints) {
-
-                              final double totalWidth =
-                                  constraints.maxWidth;
-
-                              final double timeWidth =
-                                  totalWidth * 0.19;
-
-                              final double dayWidth =
-                                  (totalWidth - timeWidth) / 7;
+                              const double timeWidth = 94;
+                              const double dayWidth = 62;
+                              const double rowHeight = 47;
+                              final double tableWidth =
+                                  timeWidth + (dayWidth * days.length);
+                              final double effectiveWidth =
+                                  tableWidth > constraints.maxWidth
+                                      ? tableWidth
+                                      : constraints.maxWidth;
 
                               return SingleChildScrollView(
-                                scrollDirection: Axis.vertical,
-
-                                child: Table(
-                                  border: TableBorder.all(
-                                    color: Colors.grey.shade200,
-                                    width: 0.8,
-                                  ),
-
-                                  columnWidths: {
-                                    0: FixedColumnWidth(timeWidth),
-                                    1: FixedColumnWidth(dayWidth),
-                                    2: FixedColumnWidth(dayWidth),
-                                    3: FixedColumnWidth(dayWidth),
-                                    4: FixedColumnWidth(dayWidth),
-                                    5: FixedColumnWidth(dayWidth),
-                                    6: FixedColumnWidth(dayWidth),
-                                    7: FixedColumnWidth(dayWidth),
-                                  },
-
-                                  children: [
-
-                                    // =================================
-                                    // HEADER - CLICK DAY TO SELECT ALL
-                                    // =================================
-
-                                    TableRow(
-                                      decoration: const BoxDecoration(
-                                        color: Color(0xFFFAFAFA),
+                                scrollDirection: Axis.horizontal,
+                                child: SizedBox(
+                                  width: effectiveWidth,
+                                  child: SingleChildScrollView(
+                                    scrollDirection: Axis.vertical,
+                                    child: Table(
+                                      border: TableBorder(
+                                        horizontalInside: BorderSide(
+                                          color: Colors.grey.shade200,
+                                          width: 0.8,
+                                        ),
+                                        verticalInside: BorderSide(
+                                          color: Colors.grey.shade200,
+                                          width: 0.8,
+                                        ),
+                                        top: BorderSide(
+                                          color: Colors.grey.shade200,
+                                          width: 0.8,
+                                        ),
+                                        bottom: BorderSide(
+                                          color: Colors.grey.shade200,
+                                          width: 0.8,
+                                        ),
+                                        left: BorderSide(
+                                          color: Colors.grey.shade200,
+                                          width: 0.8,
+                                        ),
+                                        right: BorderSide(
+                                          color: Colors.grey.shade200,
+                                          width: 0.8,
+                                        ),
                                       ),
-
+                                      columnWidths: {
+                                        0: const FixedColumnWidth(timeWidth),
+                                        for (int i = 1; i <= 7; i++)
+                                          i: const FixedColumnWidth(dayWidth),
+                                      },
                                       children: [
+                                        // =================================
+                                        // HEADER - CLICK DAY TO SELECT ALL
+                                        // =================================
 
-                                        // TIME HEADER
-                                        Container(
-                                          height: 45,
-                                          alignment: Alignment.center,
-                                          child: const Text(
-                                            "Time",
-                                            style: TextStyle(
-                                              fontWeight: FontWeight.bold,
-                                              fontSize: 10,
-                                              color: Colors.black87,
-                                            ),
+                                        TableRow(
+                                          decoration: const BoxDecoration(
+                                            color: Color(0xFFF7FAFA),
                                           ),
+                                          children: [
+                                            Container(
+                                              height: 52,
+                                              alignment: Alignment.center,
+                                              child: const Text(
+                                                "TIME",
+                                                style: TextStyle(
+                                                  fontWeight: FontWeight.w800,
+                                                  fontSize: 10,
+                                                  letterSpacing: 0.5,
+                                                  color: Color(0xFF52616B),
+                                                ),
+                                              ),
+                                            ),
+
+                                            // DAY HEADERS
+                                            // Click Monday to select all
+                                            // available Monday slots.
+                                            ...days.map((day) {
+                                              final bool fullySelected =
+                                                  isDayFullySelected(day);
+
+                                              return GestureDetector(
+                                                behavior:
+                                                    HitTestBehavior.opaque,
+                                                onTap: () => onDayTap(day),
+                                                child: AnimatedContainer(
+                                                  duration: const Duration(
+                                                    milliseconds: 160,
+                                                  ),
+                                                  height: 52,
+                                                  alignment: Alignment.center,
+                                                  margin:
+                                                      const EdgeInsets.all(4),
+                                                  decoration: BoxDecoration(
+                                                    color: fullySelected
+                                                        ? primaryColor
+                                                        : const Color(
+                                                            0xFFE8F4F2,
+                                                          ),
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                      10,
+                                                    ),
+                                                    border: Border.all(
+                                                      color: fullySelected
+                                                          ? primaryColor
+                                                          : const Color(
+                                                              0xFFD5E8E4,
+                                                            ),
+                                                    ),
+                                                  ),
+                                                  child: Column(
+                                                    mainAxisAlignment:
+                                                        MainAxisAlignment
+                                                            .center,
+                                                    children: [
+                                                      Text(
+                                                        day,
+                                                        style: TextStyle(
+                                                          fontWeight:
+                                                              FontWeight.w800,
+                                                          fontSize: 11,
+                                                          color: fullySelected
+                                                              ? Colors.white
+                                                              : const Color(
+                                                                  0xFF176B61,
+                                                                ),
+                                                        ),
+                                                      ),
+                                                      if (fullySelected)
+                                                        const Icon(
+                                                          Icons.check_rounded,
+                                                          color: Colors.white,
+                                                          size: 12,
+                                                        ),
+                                                    ],
+                                                  ),
+                                                ),
+                                              );
+                                            }),
+                                          ],
                                         ),
 
-                                        // DAY HEADERS
-                                        // Click Monday to select all
-                                        // available Monday slots.
-                                        ...days.map((day) {
+                                        // =================================
+                                        // TIME ROWS
+                                        // CLICK TIME TO SELECT ALL DAYS
+                                        // =================================
 
-                                          return GestureDetector(
-                                            behavior: HitTestBehavior.opaque,
+                                        ...times.map((time) {
+                                          final bool fullySelected =
+                                              isTimeFullySelected(time);
 
-                                            onTap: () {
-                                              onDayTap(day);
-                                            },
-
-                                            child: Container(
-                                              height: 45,
-                                              alignment: Alignment.center,
-
-                                              decoration: BoxDecoration(
-                                                color: Colors.teal.shade50,
-                                              ),
-
-                                              child: Text(
-                                                day,
-                                                style: const TextStyle(
-                                                  fontWeight: FontWeight.bold,
-                                                  fontSize: 11,
-                                                  color: Colors.black87,
+                                          return TableRow(
+                                            children: [
+                                              // TIME COLUMN
+                                              // Click 2:00-3:00 pm to
+                                              // select that time across
+                                              // all seven days.
+                                              GestureDetector(
+                                                behavior:
+                                                    HitTestBehavior.opaque,
+                                                onTap: () => onTimeTap(time),
+                                                child: AnimatedContainer(
+                                                  duration: const Duration(
+                                                    milliseconds: 160,
+                                                  ),
+                                                  height: rowHeight,
+                                                  padding: const EdgeInsets
+                                                      .symmetric(
+                                                    horizontal: 4,
+                                                  ),
+                                                  alignment: Alignment.center,
+                                                  color: fullySelected
+                                                      ? const Color(0xFFDDF1ED)
+                                                      : const Color(0xFFF9FBFB),
+                                                  child: Text(
+                                                    time,
+                                                    textAlign: TextAlign.center,
+                                                    style: TextStyle(
+                                                      fontSize: 9,
+                                                      height: 1.2,
+                                                      fontWeight:
+                                                          fullySelected
+                                                              ? FontWeight.w800
+                                                              : FontWeight.w600,
+                                                      color: fullySelected
+                                                          ? const Color(
+                                                              0xFF00695C,
+                                                            )
+                                                          : const Color(
+                                                              0xFF52616B,
+                                                            ),
+                                                    ),
+                                                  ),
                                                 ),
                                               ),
-                                            ),
+
+                                              // DAYS
+                                              ...days.map((day) {
+                                                return _buildSlot(
+                                                  day,
+                                                  time,
+                                                );
+                                              }),
+                                            ],
                                           );
-                                        }),
+                                        }).toList(),
                                       ],
                                     ),
-
-                                    // =================================
-                                    // TIME ROWS
-                                    // CLICK TIME TO SELECT ALL DAYS
-                                    // =================================
-
-                                    ...times.map((time) {
-
-                                      return TableRow(
-                                        children: [
-
-                                          // TIME COLUMN
-                                          // Click 2:00-3:00 pm to
-                                          // select that time across
-                                          // all seven days.
-
-                                          GestureDetector(
-                                            behavior: HitTestBehavior.opaque,
-
-                                            onTap: () {
-                                              onTimeTap(time);
-                                            },
-
-                                            child: Container(
-                                              height: 46,
-
-                                              padding: const EdgeInsets.symmetric(
-                                                horizontal: 3,
-                                              ),
-
-                                              alignment: Alignment.center,
-
-                                              color: const Color(0xFFFAFAFA),
-
-                                              child: Text(
-                                                time,
-                                                textAlign: TextAlign.center,
-
-                                                style: const TextStyle(
-                                                  fontSize: 8.5,
-                                                  fontWeight: FontWeight.w600,
-                                                  color: Colors.black54,
-                                                ),
-                                              ),
-                                            ),
-                                          ),
-
-                                          // DAYS
-                                          ...days.map((day) {
-                                            return _buildSlot(
-                                              day,
-                                              time,
-                                            );
-                                          }),
-                                        ],
-                                      );
-                                    }).toList(),
-                                  ],
+                                  ),
                                 ),
                               );
                             },
@@ -975,44 +1100,29 @@ class _TutorHomeState extends State<TutorHome> {
               ),
             ),
 
-            const SizedBox(height: 14),
-
             // =================================================
             // SAVE AND CLEAR BUTTONS
             // =================================================
 
             Padding(
-              padding: const EdgeInsets.fromLTRB(
-                16,
-                0,
-                16,
-                14,
-              ),
-
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
               child: Row(
                 children: [
-
                   // SAVE
                   Expanded(
                     flex: 2,
-
                     child: ElevatedButton(
                       onPressed: isSaving ? null : saveSchedule,
-
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF009688),
+                        backgroundColor: primaryColor,
                         disabledBackgroundColor: Colors.grey.shade400,
+                        foregroundColor: Colors.white,
                         elevation: 0,
-
-                        padding: const EdgeInsets.symmetric(
-                          vertical: 14,
-                        ),
-
+                        padding: const EdgeInsets.symmetric(vertical: 15),
                         shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
+                          borderRadius: BorderRadius.circular(13),
                         ),
                       ),
-
                       child: isSaving
                           ? const SizedBox(
                               height: 20,
@@ -1022,18 +1132,15 @@ class _TutorHomeState extends State<TutorHome> {
                                 color: Colors.white,
                               ),
                             )
-
                           : const Row(
                               mainAxisAlignment: MainAxisAlignment.center,
                               children: [
                                 Icon(
                                   Icons.check_circle_outline,
                                   color: Colors.white,
-                                  size: 18,
+                                  size: 19,
                                 ),
-
-                                SizedBox(width: 6),
-
+                                SizedBox(width: 7),
                                 Text(
                                   "Save Schedule",
                                   style: TextStyle(
@@ -1052,30 +1159,23 @@ class _TutorHomeState extends State<TutorHome> {
                   // CLEAR ALL
                   Expanded(
                     flex: 1,
-
                     child: OutlinedButton(
                       onPressed: isSaving ? null : clearAll,
-
                       style: OutlinedButton.styleFrom(
-                        side: BorderSide(
-                          color: Colors.grey.shade300,
+                        foregroundColor: const Color(0xFF42515A),
+                        side: const BorderSide(
+                          color: Color(0xFFD6DEE2),
                         ),
-
-                        padding: const EdgeInsets.symmetric(
-                          vertical: 14,
-                        ),
-
+                        padding: const EdgeInsets.symmetric(vertical: 15),
                         shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
+                          borderRadius: BorderRadius.circular(13),
                         ),
                       ),
-
                       child: const Text(
                         "Clear All",
                         style: TextStyle(
-                          color: Colors.black87,
                           fontWeight: FontWeight.bold,
-                          fontSize: 15,
+                          fontSize: 14,
                         ),
                       ),
                     ),
@@ -1095,26 +1195,29 @@ class _TutorHomeState extends State<TutorHome> {
         currentIndex: selectedIndex,
         onTap: onItemTapped,
         type: BottomNavigationBarType.fixed,
-
-        selectedItemColor: const Color(0xFF009688),
-        unselectedItemColor: Colors.grey,
-
+        backgroundColor: Colors.white,
+        selectedItemColor: primaryColor,
+        unselectedItemColor: Colors.blueGrey.shade400,
+        selectedLabelStyle: const TextStyle(
+          fontWeight: FontWeight.w700,
+          fontSize: 11,
+        ),
+        unselectedLabelStyle: const TextStyle(
+          fontSize: 11,
+        ),
         items: const [
           BottomNavigationBarItem(
             icon: Icon(Icons.calendar_today),
             label: "Schedule",
           ),
-
           BottomNavigationBarItem(
             icon: Icon(Icons.people_outline),
             label: "Request",
           ),
-
           BottomNavigationBarItem(
             icon: Icon(Icons.school_outlined),
             label: "Today",
           ),
-
           BottomNavigationBarItem(
             icon: Icon(Icons.add_circle_outline),
             label: "Subject",
@@ -1129,21 +1232,38 @@ class _TutorHomeState extends State<TutorHome> {
   // =====================================================
 
   Widget _buildSlot(String day, String time) {
+    final String key = "${day}_$time";
+    final String status =
+        scheduleData[key]?["slot_status"]?.toString().toLowerCase() ?? "";
+    final bool isBlocked = status == "red" || status == "yellow";
+
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-
       onTap: () => onSlotTap(day, time),
-
       child: Container(
-        height: 46,
-
-        margin: const EdgeInsets.all(2),
-
+        height: 47,
+        margin: const EdgeInsets.all(4),
         decoration: BoxDecoration(
           color: getSlotColor(day, time),
-          borderRadius: BorderRadius.circular(5),
+          borderRadius: BorderRadius.circular(9),
+          border: Border.all(
+            color: isBlocked
+                ? Colors.transparent
+                : selectedKeys.contains(key)
+                    ? availableColor
+                    : const Color(0xFFDCE4E7),
+            width: 1,
+          ),
+          boxShadow: selectedKeys.contains(key) && !isBlocked
+              ? [
+                  BoxShadow(
+                    color: availableColor.withOpacity(0.16),
+                    blurRadius: 4,
+                    offset: const Offset(0, 2),
+                  ),
+                ]
+              : null,
         ),
-
         child: Center(
           child: getSlotIcon(day, time),
         ),
@@ -1158,33 +1278,36 @@ class _TutorHomeState extends State<TutorHome> {
   Widget _legendItem({
     required Color color,
     required String label,
+    bool outlined = false,
   }) {
     return Row(
       mainAxisSize: MainAxisSize.min,
-
       children: [
         Container(
           width: 12,
           height: 12,
-
           decoration: BoxDecoration(
             color: color,
             shape: BoxShape.circle,
+            border: outlined
+                ? Border.all(color: const Color(0xFFCBD5DA))
+                : null,
           ),
         ),
-
-        const SizedBox(width: 5),
-
+        const SizedBox(width: 6),
         Text(
           label,
           style: const TextStyle(
             fontSize: 11,
+            fontWeight: FontWeight.w600,
+            color: Color(0xFF53616A),
           ),
         ),
       ],
     );
   }
 }
+
 
 
 

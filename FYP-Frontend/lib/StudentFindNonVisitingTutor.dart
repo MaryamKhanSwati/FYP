@@ -1,8 +1,15 @@
+
+import 'dart:collection';
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:house_of_tutor/services/api_client.dart';
 
-// Result of POST /api/Student/create-request
+// ============================================================
+// BOOKING RESULT
+// ============================================================
+
 class _BookingResult {
   final bool success;
   final String message;
@@ -14,6 +21,10 @@ class _BookingResult {
     this.data = const {},
   });
 }
+
+// ============================================================
+// MAIN SCREEN
+// ============================================================
 
 class StudentFindTutorNonVisiting extends StatefulWidget {
   final int courseId;
@@ -39,6 +50,9 @@ class _StudentFindTutorNonVisitingState
   static const Color primaryColor = Color(0xff1E8E7E);
   static const Color darkPrimaryColor = Color(0xff176F64);
   static const Color backgroundColor = Color(0xffF4F6F7);
+  static const Color cardColor = Colors.white;
+  static const Color textColor = Color(0xff263238);
+  static const Color secondaryTextColor = Color(0xff718096);
 
   // ============================================================
   // STATE
@@ -53,16 +67,17 @@ class _StudentFindTutorNonVisitingState
   List<dynamic> tutorsList = [];
   List<dynamic> filteredTutors = [];
 
-  // LinkedHashSet (default) keeps insertion order.
-  // The order = tutor queue order on the backend (first = Pending, rest = Queued).
-  final Set<int> selectedTutorIds = {};
+  // LinkedHashSet preserves the tutor selection order.
+  // First tutor = Pending, remaining tutors = Queued.
+  final LinkedHashSet<int> selectedTutorIds = LinkedHashSet<int>();
 
   String selectedSort = 'feedback';
 
   String? selectedDay;
   String? selectedTime;
 
-  final TextEditingController searchController = TextEditingController();
+  final TextEditingController searchController =
+      TextEditingController();
 
   // ============================================================
   // INIT / DISPOSE
@@ -91,9 +106,10 @@ class _StudentFindTutorNonVisitingState
   // ============================================================
 
   Future<void> fetchTutors({String? sort}) async {
-    if (!mounted) return;
+    if (!mounted || isLoading) return;
 
-    final String sortValue = (sort ?? selectedSort).trim().toLowerCase();
+    final String sortValue =
+        (sort ?? selectedSort).trim().toLowerCase();
 
     setState(() {
       isLoading = true;
@@ -114,49 +130,55 @@ class _StudentFindTutorNonVisitingState
 
       if (!mounted) return;
 
-      if (response.statusCode >= 200 && response.statusCode < 300) {
+      if (response.statusCode >= 200 &&
+          response.statusCode < 300) {
         final dynamic data = await ApiClient.decodeJson(response);
 
         List<dynamic> tutors = [];
 
-        if (data is Map) {
-          final dynamic responseTutors = data['tutors'] ?? data['Tutors'];
-
-          if (responseTutors is List) {
-            tutors = responseTutors;
-          }
-        } else if (data is List) {
+        if (data is List) {
           tutors = data;
+        } else if (data is Map) {
+          final dynamic result =
+              data['tutors'] ??
+              data['Tutors'] ??
+              data['data'] ??
+              data['Data'];
+
+          if (result is List) {
+            tutors = result;
+          }
         }
 
-        final List<dynamic> cleanedTutors = _prepareTutors(tutors);
+        final cleaned = _prepareTutors(tutors);
 
         setState(() {
           selectedSort = sortValue;
-          tutorsList = cleanedTutors;
-          filteredTutors = cleanedTutors;
-          errorMessage = '';
-          errorIsNotFound = false;
+          tutorsList = cleaned;
+          filteredTutors = cleaned;
+
           isLoading = false;
+          errorMessage = '';
 
           _clearAllSelection();
         });
 
         _filterTutors();
       } else {
-        final String message =
+        final message =
             ApiClient.messageFromBody(response.body) ??
                 'Unable to find tutors.';
 
         setState(() {
           tutorsList = [];
           filteredTutors = [];
-          errorIsNotFound = response.statusCode == 404;
-          errorMessage = response.statusCode == 404
-              ? message
-              : 'Request failed (${response.statusCode}). $message';
 
           isLoading = false;
+
+          errorIsNotFound = response.statusCode == 404;
+
+          errorMessage = message;
+
           _clearAllSelection();
         });
       }
@@ -167,7 +189,7 @@ class _StudentFindTutorNonVisitingState
         isLoading = false;
         tutorsList = [];
         filteredTutors = [];
-        errorIsNotFound = false;
+
         errorMessage = 'Unable to load tutors.\n$e';
 
         _clearAllSelection();
@@ -180,49 +202,58 @@ class _StudentFindTutorNonVisitingState
   // ============================================================
 
   List<dynamic> _prepareTutors(List<dynamic> input) {
-    final Map<int, Map<String, dynamic>> uniqueTutors = {};
+    final Map<int, Map<String, dynamic>> unique = {};
 
     for (final item in input) {
       if (item is! Map) continue;
 
-      final Map<String, dynamic> tutor = Map<String, dynamic>.from(item);
+      final tutor = Map<String, dynamic>.from(item);
 
-      final int? tutorId = _toIntNullable(
+      final int? id = _toIntNullable(
         tutor['tutor_id'] ?? tutor['tutorId'],
       );
 
-      if (tutorId == null) continue;
+      if (id == null) continue;
 
-      // Backend may also return slots with is_available = false
-      // (reschedule / preschedule). Keep only truly available slots.
-      final List<dynamic> slots = _getAvailableSlots(tutor);
+      final slots = _getAvailableSlots(tutor);
 
       if (slots.isEmpty) continue;
 
       tutor['common_slots'] = slots;
 
-      uniqueTutors[tutorId] = tutor;
+      unique[id] = tutor;
     }
 
-    return uniqueTutors.values.toList();
+    return unique.values.toList();
   }
 
   // ============================================================
-  // SEARCH FILTER
+  // SEARCH
   // ============================================================
 
   void _filterTutors() {
     if (!mounted) return;
 
-    final String query = searchController.text.trim().toLowerCase();
+    final query = searchController.text.trim().toLowerCase();
 
-    final List<dynamic> result = tutorsList.where((tutor) {
+    final result = tutorsList.where((tutor) {
       if (tutor is! Map) return false;
 
-      final String name = _value(tutor['tutor_name']).toLowerCase();
-      final String institute = _value(tutor['institute']).toLowerCase();
+      final name = _value(
+        tutor['tutor_name'] ?? tutor['tutorName'],
+      ).toLowerCase();
 
-      return name.contains(query) || institute.contains(query);
+      final institute = _value(
+        tutor['institute'],
+      ).toLowerCase();
+
+      final qualification = _value(
+        tutor['qualification'],
+      ).toLowerCase();
+
+      return name.contains(query) ||
+          institute.contains(query) ||
+          qualification.contains(query);
     }).toList();
 
     setState(() {
@@ -231,41 +262,13 @@ class _StudentFindTutorNonVisitingState
   }
 
   // ============================================================
-  // TUTOR HELPERS
+  // GENERAL HELPERS
   // ============================================================
-
-  int? _getTutorId(dynamic tutor) {
-    if (tutor is! Map) return null;
-
-    return _toIntNullable(
-      tutor['tutor_id'] ?? tutor['tutorId'],
-    );
-  }
-
-  dynamic _findTutorById(int tutorId) {
-    for (final tutor in tutorsList) {
-      if (_getTutorId(tutor) == tutorId) {
-        return tutor;
-      }
-    }
-
-    return null;
-  }
-
-  String _tutorName(int tutorId) {
-    final dynamic tutor = _findTutorById(tutorId);
-
-    if (tutor is Map) {
-      return _value(tutor['tutor_name'], 'Tutor');
-    }
-
-    return 'Tutor';
-  }
 
   String _value(dynamic value, [String fallback = '']) {
     if (value == null) return fallback;
 
-    final String text = value.toString().trim();
+    final text = value.toString().trim();
 
     if (text.isEmpty || text.toLowerCase() == 'null') {
       return fallback;
@@ -300,13 +303,13 @@ class _StudentFindTutorNonVisitingState
     if (value == true) return true;
     if (value is num) return value == 1;
 
-    final String text = value?.toString().trim().toLowerCase() ?? '';
+    final text = value?.toString().toLowerCase().trim() ?? '';
 
     return text == 'true' || text == '1';
   }
 
   String _formatRate(dynamic value) {
-    final double rate = _toDouble(value);
+    final rate = _toDouble(value);
 
     if (rate == rate.roundToDouble()) {
       return rate.toInt().toString();
@@ -316,7 +319,7 @@ class _StudentFindTutorNonVisitingState
   }
 
   String _getInitials(String name) {
-    final List<String> parts = name
+    final parts = name
         .trim()
         .split(RegExp(r'\s+'))
         .where((e) => e.isNotEmpty)
@@ -326,14 +329,37 @@ class _StudentFindTutorNonVisitingState
 
     if (parts.length == 1) {
       return parts.first
-          .substring(
-            0,
-            parts.first.length > 1 ? 2 : 1,
-          )
+          .substring(0, parts.first.length > 1 ? 2 : 1)
           .toUpperCase();
     }
 
     return '${parts[0][0]}${parts[1][0]}'.toUpperCase();
+  }
+
+  int? _getTutorId(dynamic tutor) {
+    if (tutor is! Map) return null;
+
+    return _toIntNullable(
+      tutor['tutor_id'] ?? tutor['tutorId'],
+    );
+  }
+
+  dynamic _findTutorById(int id) {
+    for (final tutor in tutorsList) {
+      if (_getTutorId(tutor) == id) return tutor;
+    }
+
+    return null;
+  }
+
+  String _tutorName(int id) {
+    final tutor = _findTutorById(id);
+
+    if (tutor is Map) {
+      return _value(tutor['tutor_name'], 'Tutor');
+    }
+
+    return 'Tutor';
   }
 
   // ============================================================
@@ -343,30 +369,34 @@ class _StudentFindTutorNonVisitingState
   List<dynamic> _getAvailableSlots(dynamic tutor) {
     if (tutor is! Map) return [];
 
-    final dynamic raw = tutor['common_slots'] ?? tutor['commonSlots'];
+    final dynamic raw =
+        tutor['common_slots'] ??
+        tutor['commonSlots'] ??
+        tutor['available_slots'] ??
+        tutor['availableSlots'];
 
     if (raw is! List) return [];
 
     return raw.where((slot) {
       if (slot is! Map) return false;
 
-      final bool available =
-          _toBool(slot['is_available'] ?? slot['isAvailable']);
+      final bool available = _toBool(
+        slot['is_available'] ?? slot['isAvailable'],
+      );
 
-      final String day = _value(slot['day']);
-      final String time = _value(slot['time']);
+      final day = _value(slot['day']);
+      final time = _value(slot['time']);
 
       return available && day.isNotEmpty && time.isNotEmpty;
     }).toList();
   }
 
-  // Normalizes day/time text so "09:00 - 10:00" == "9:00-10:00".
-  // (Backend compares with NormalizeDay / NormalizeTime.)
   String _normalizeSlotText(String value) {
     String text = value.trim().toLowerCase();
 
     text = text.replaceAll(RegExp(r'[\u2013\u2014]'), '-');
     text = text.replaceAll(RegExp(r'\s+'), '');
+
     text = text.replaceAllMapped(
       RegExp(r'(^|-)0(\d)'),
       (m) => '${m[1]}${m[2]}',
@@ -381,8 +411,10 @@ class _StudentFindTutorNonVisitingState
     String day2,
     String time2,
   ) {
-    return _normalizeSlotText(day1) == _normalizeSlotText(day2) &&
-        _normalizeSlotText(time1) == _normalizeSlotText(time2);
+    return _normalizeSlotText(day1) ==
+            _normalizeSlotText(day2) &&
+        _normalizeSlotText(time1) ==
+            _normalizeSlotText(time2);
   }
 
   Map<String, dynamic>? _findSlot(
@@ -390,7 +422,7 @@ class _StudentFindTutorNonVisitingState
     String day,
     String time,
   ) {
-    final dynamic tutor = _findTutorById(tutorId);
+    final tutor = _findTutorById(tutorId);
 
     if (tutor == null) return null;
 
@@ -411,10 +443,12 @@ class _StudentFindTutorNonVisitingState
   }
 
   // ============================================================
-  // SELECT TUTORS
+  // TUTOR SELECTION
   // ============================================================
 
   void _toggleTutorSelection(int tutorId) {
+    if (isSubmitting) return;
+
     setState(() {
       if (selectedTutorIds.contains(tutorId)) {
         selectedTutorIds.remove(tutorId);
@@ -422,7 +456,7 @@ class _StudentFindTutorNonVisitingState
         selectedTutorIds.add(tutorId);
       }
 
-      // Slot must be chosen again after changing tutor selection.
+      // Changing tutors requires selecting a common slot again.
       selectedDay = null;
       selectedTime = null;
     });
@@ -448,25 +482,24 @@ class _StudentFindTutorNonVisitingState
   }
 
   void _clearSelection() {
+    if (isSubmitting) return;
+
     setState(() {
       _clearAllSelection();
     });
   }
 
   // ============================================================
-  // CHECK SLOT FOR ALL SELECTED TUTORS
+  // COMMON SLOT VALIDATION
   // ============================================================
 
-  bool _isSlotAvailableForAll(
-    String day,
-    String time,
-  ) {
+  bool _isSlotAvailableForAll(String day, String time) {
     if (selectedTutorIds.isEmpty) return false;
 
-    for (final tutorId in selectedTutorIds) {
-      final Map<String, dynamic>? slot = _findSlot(tutorId, day, time);
-
-      if (slot == null) return false;
+    for (final id in selectedTutorIds) {
+      if (_findSlot(id, day, time) == null) {
+        return false;
+      }
     }
 
     return true;
@@ -483,47 +516,57 @@ class _StudentFindTutorNonVisitingState
     );
   }
 
-  // LT room of each selected tutor for the selected slot.
   List<String> _selectedLtLines() {
     final List<String> lines = [];
 
-    if (selectedDay == null || selectedTime == null) return lines;
+    if (selectedDay == null || selectedTime == null) {
+      return lines;
+    }
 
-    for (final tutorId in selectedTutorIds) {
-      final Map<String, dynamic>? slot =
-          _findSlot(tutorId, selectedDay!, selectedTime!);
+    for (final id in selectedTutorIds) {
+      final slot = _findSlot(
+        id,
+        selectedDay!,
+        selectedTime!,
+      );
 
       if (slot == null) continue;
 
-      final String room = _value(slot['lt_room_name'], 'LT Room');
-      final int remaining = _toInt(slot['lt_remaining_capacity']);
-      final int capacity = _toInt(slot['lt_room_capacity']);
+      final room = _value(
+        slot['lt_room_name'] ?? slot['ltRoomName'],
+        'LT Room',
+      );
+
+      final remaining = _toInt(
+        slot['lt_remaining_capacity'] ??
+            slot['ltRemainingCapacity'],
+      );
+
+      final capacity = _toInt(
+        slot['lt_room_capacity'] ??
+            slot['ltRoomCapacity'],
+      );
 
       lines.add(
-        '${_tutorName(tutorId)}: $room ($remaining/$capacity places left)',
+        '${_tutorName(id)}: $room ($remaining/$capacity places left)',
       );
     }
 
     return lines;
   }
 
-  // ============================================================
-  // SELECT SLOT
-  // ============================================================
-
   void _selectSlot({
     required String day,
     required String time,
   }) {
     if (selectedTutorIds.isEmpty) {
-      _showMessage('Please select at least one tutor first.');
+      _showMessage('Please select at least one tutor.');
       return;
     }
 
     if (!_isSlotAvailableForAll(day, time)) {
       _showMessage(
-        'This slot is not available for every selected tutor. '
-        'Please select another common slot.',
+        'This slot is not available for every selected tutor.',
       );
       return;
     }
@@ -535,29 +578,66 @@ class _StudentFindTutorNonVisitingState
   }
 
   // ============================================================
-  // DATE FORMAT
+  // DATE HELPERS
   // ============================================================
 
   String _formatDate(DateTime date) {
-    final String month = date.month.toString().padLeft(2, '0');
-    final String day = date.day.toString().padLeft(2, '0');
+    final month = date.month.toString().padLeft(2, '0');
+    final day = date.day.toString().padLeft(2, '0');
 
     return '${date.year}-$month-$day';
   }
 
   String _formatDeadline(String raw) {
-    final DateTime? dt = DateTime.tryParse(raw);
+    final dt = DateTime.tryParse(raw);
 
     if (dt == null) return raw;
 
-    final String h = dt.hour.toString().padLeft(2, '0');
-    final String m = dt.minute.toString().padLeft(2, '0');
+    final hour = dt.hour.toString().padLeft(2, '0');
+    final minute = dt.minute.toString().padLeft(2, '0');
 
-    return '${_formatDate(dt)} $h:$m';
+    return '${_formatDate(dt)} $hour:$minute';
   }
 
   // ============================================================
-  // BACKEND MESSAGE HELPER
+  // INPUT DECORATION
+  // ============================================================
+
+  InputDecoration _inputDecoration(
+    String label, {
+    String? hint,
+    IconData? icon,
+  }) {
+    return InputDecoration(
+      labelText: label,
+      hintText: hint,
+      prefixIcon: icon == null ? null : Icon(icon, size: 19),
+      filled: true,
+      fillColor: const Color(0xffFAFBFC),
+      contentPadding: const EdgeInsets.symmetric(
+        horizontal: 14,
+        vertical: 15,
+      ),
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
+        borderSide: BorderSide(color: Colors.grey.shade300),
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
+        borderSide: BorderSide(color: Colors.grey.shade300),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
+        borderSide: const BorderSide(
+          color: primaryColor,
+          width: 1.5,
+        ),
+      ),
+    );
+  }
+
+  // ============================================================
+  // BACKEND ERROR MESSAGE
   // ============================================================
 
   String _extractErrorMessage(
@@ -566,25 +646,38 @@ class _StudentFindTutorNonVisitingState
     String fallback,
   ) {
     if (data is Map) {
-      final StringBuffer buffer = StringBuffer(
+      final buffer = StringBuffer(
         _value(
-          data['message'] ?? data['Message'] ?? data['title'],
+          data['message'] ??
+              data['Message'] ??
+              data['title'],
           fallback,
         ),
       );
 
-      // Accelerated plan mismatch details from backend.
-      final dynamic originalTotal = data['original_total_classes'];
-      final dynamic requestedTotal = data['requested_total_classes'];
+      final originalTotal = data['original_total_classes'];
+      final requestedTotal = data['requested_total_classes'];
 
       if (originalTotal != null && requestedTotal != null) {
         buffer.write(
-          '\nOriginal total classes: $originalTotal'
+          '\n\nOriginal total classes: $originalTotal'
           '\nRequested total classes: $requestedTotal',
         );
       }
 
-      final String error = _value(data['error']);
+      final missingIds = data['missing_tutor_ids'];
+
+      if (missingIds is List && missingIds.isNotEmpty) {
+        buffer.write('\nMissing tutor IDs: ${missingIds.join(', ')}');
+      }
+
+      final groupId = data['request_group_id'];
+
+      if (groupId != null) {
+        buffer.write('\nRequest Group ID: $groupId');
+      }
+
+      final error = _value(data['error']);
 
       if (error.isNotEmpty) {
         buffer.write('\n$error');
@@ -592,6 +685,18 @@ class _StudentFindTutorNonVisitingState
 
       return buffer.toString();
     }
+
+    try {
+      final decoded = jsonDecode(rawBody);
+
+      if (decoded is Map) {
+        return _extractErrorMessage(
+          decoded,
+          '',
+          fallback,
+        );
+      }
+    } catch (_) {}
 
     return ApiClient.messageFromBody(rawBody) ?? fallback;
   }
@@ -613,580 +718,749 @@ class _StudentFindTutorNonVisitingState
 
     if (!_selectedSlotAvailableForAllTutors()) {
       _showMessage(
-        'Selected slot is no longer available for all selected tutors.',
+        'Selected slot is no longer available for all tutors.',
       );
       return;
     }
 
-    String dialogLearningMode = 'SpecificTime';
-    String dialogDurationUnit = 'Hours';
-    String dialogPlanType = 'Normal';
+    // Booking dialog state.
+    String learningMode = 'SpecificTime';
+    String durationUnit = 'Hours';
+    String planType = 'Normal';
 
-    bool dialogSubmitting = false;
+    bool submitting = false;
     String? dialogError;
 
-    final TextEditingController durationController = TextEditingController();
-    final TextEditingController weeksController = TextEditingController();
-    final TextEditingController classesController = TextEditingController();
+    final durationController = TextEditingController();
+    final weeksController = TextEditingController();
+    final classesController = TextEditingController();
 
-    final DateTime now = DateTime.now();
-    final DateTime today = DateTime(now.year, now.month, now.day);
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
 
-    DateTime selectedStartDate = today;
+    DateTime startDate = today;
 
-    // Selection can not change while the dialog is open.
-    final List<int> orderedIds = selectedTutorIds.toList();
+    // Save tutor order before opening the dialog.
+    final orderedIds = selectedTutorIds.toList();
 
-    final String tutorOrderText = [
+    final tutorOrderText = [
       for (int i = 0; i < orderedIds.length; i++)
         '${i + 1}. ${_tutorName(orderedIds[i])}'
-            '${i == 0 ? '  (receives request first)' : ''}',
+            '${i == 0 ? ' (First priority)' : ''}',
     ].join('\n');
 
-    final List<String> ltLines = _selectedLtLines();
+    final ltLines = _selectedLtLines();
 
-    await showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (dialogContext) {
-        return StatefulBuilder(
-          builder: (context, setDialogState) {
-            return AlertDialog(
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(20),
-              ),
-              title: const Row(
-                children: [
-                  Icon(
-                    Icons.event_available,
-                    color: primaryColor,
+    try {
+      await showDialog(
+        context: context,
+        barrierDismissible: false,
+        builder: (dialogContext) {
+          return StatefulBuilder(
+            builder: (context, setDialogState) {
+              final bool isAccelerated = planType == 'Accelerated';
+
+              return Dialog(
+                insetPadding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 24,
+                ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(22),
+                ),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: 520,
+                    maxHeight: MediaQuery.of(context).size.height * 0.88,
                   ),
-                  SizedBox(width: 9),
-                  Expanded(
-                    child: Text(
-                      'Confirm Tutor Request',
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              content: SizedBox(
-                width: double.maxFinite,
-                child: SingleChildScrollView(
                   child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      // SELECTED TUTORS
-                      _dialogSectionTitle(
-                        'Selected Tutors (${orderedIds.length})',
-                      ),
-
-                      _dialogInfoBox(
-                        Icons.people_outline,
-                        tutorOrderText,
-                      ),
-
-                      const SizedBox(height: 15),
-
-                      // SELECTED SLOT
-                      _dialogSectionTitle('Selected Schedule'),
-
-                      _dialogInfoBox(
-                        Icons.calendar_month_outlined,
-                        '$selectedDay  •  $selectedTime',
-                      ),
-
-                      const SizedBox(height: 12),
-
-                      // LT ROOMS
-                      if (ltLines.isNotEmpty) ...[
-                        _dialogSectionTitle('LT Room'),
-
-                        _dialogInfoBox(
-                          Icons.meeting_room_outlined,
-                          ltLines.join('\n'),
-                        ),
-
-                        const SizedBox(height: 15),
-                      ],
-
-                      // LEARNING MODE
-                      _dialogSectionTitle('Learning Mode'),
-
-                      DropdownButtonFormField<String>(
-                        value: dialogLearningMode,
-                        isExpanded: true,
-                        decoration: _dialogInputDecoration(
-                          'Select learning mode',
-                        ),
-                        items: const [
-                          DropdownMenuItem(
-                            value: 'SpecificTime',
-                            child: Text('Specific Time'),
+                      // HEADER
+                      Container(
+                        padding: const EdgeInsets.all(19),
+                        decoration: const BoxDecoration(
+                          color: primaryColor,
+                          borderRadius: BorderRadius.vertical(
+                            top: Radius.circular(22),
                           ),
-                          DropdownMenuItem(
-                            value: 'FullTime',
-                            child: Text('Full Time'),
-                          ),
-                        ],
-                        onChanged: dialogSubmitting
-                            ? null
-                            : (value) {
-                                if (value == null) return;
-
-                                setDialogState(() {
-                                  dialogLearningMode = value;
-                                });
-                              },
-                      ),
-
-                      if (dialogLearningMode == 'SpecificTime') ...[
-                        const SizedBox(height: 13),
-
-                        _dialogSectionTitle('Learning Duration'),
-
-                        Row(
+                        ),
+                        child: Row(
                           children: [
-                            Expanded(
-                              child: TextField(
-                                controller: durationController,
-                                enabled: !dialogSubmitting,
-                                keyboardType: TextInputType.number,
-                                inputFormatters: [
-                                  FilteringTextInputFormatter.digitsOnly,
-                                ],
-                                decoration: _dialogInputDecoration(
-                                  'Enter duration',
-                                ),
+                            Container(
+                              padding: const EdgeInsets.all(10),
+                              decoration: BoxDecoration(
+                                color: Colors.white.withOpacity(0.17),
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: const Icon(
+                                Icons.event_available,
+                                color: Colors.white,
+                                size: 25,
                               ),
                             ),
-                            const SizedBox(width: 9),
-                            Expanded(
-                              child: DropdownButtonFormField<String>(
-                                value: dialogDurationUnit,
-                                isExpanded: true,
-                                decoration: _dialogInputDecoration('Unit'),
-                                items: const [
-                                  DropdownMenuItem(
-                                    value: 'Hours',
-                                    child: Text('Hours'),
+                            const SizedBox(width: 12),
+                            const Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Confirm Tutor Request',
+                                    style: TextStyle(
+                                      color: Colors.white,
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 17,
+                                    ),
                                   ),
-                                  DropdownMenuItem(
-                                    value: 'Days',
-                                    child: Text('Days'),
-                                  ),
-                                  DropdownMenuItem(
-                                    value: 'Weeks',
-                                    child: Text('Weeks'),
+                                  SizedBox(height: 4),
+                                  Text(
+                                    'Review your booking details',
+                                    style: TextStyle(
+                                      color: Colors.white70,
+                                      fontSize: 11,
+                                    ),
                                   ),
                                 ],
-                                onChanged: dialogSubmitting
+                              ),
+                            ),
+                            IconButton(
+                              onPressed: submitting
+                                  ? null
+                                  : () => Navigator.pop(dialogContext),
+                              icon: const Icon(
+                                Icons.close,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+
+                      // CONTENT
+                      Flexible(
+                        child: SingleChildScrollView(
+                          padding: const EdgeInsets.all(18),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              // SELECTED TUTORS
+                              _sectionHeading(
+                                'Selected Tutors',
+                                Icons.people_outline,
+                              ),
+
+                              _dialogInfoCard(
+                                icon: Icons.people_outline,
+                                text: tutorOrderText,
+                              ),
+
+                              const SizedBox(height: 18),
+
+                              // SCHEDULE
+                              _sectionHeading(
+                                'Selected Schedule',
+                                Icons.calendar_month_outlined,
+                              ),
+
+                              _dialogInfoCard(
+                                icon: Icons.access_time,
+                                text: '$selectedDay\n$selectedTime',
+                              ),
+
+                              if (ltLines.isNotEmpty) ...[
+                                const SizedBox(height: 18),
+                                _sectionHeading(
+                                  'LT Room Details',
+                                  Icons.meeting_room_outlined,
+                                ),
+                                _dialogInfoCard(
+                                  icon: Icons.meeting_room_outlined,
+                                  text: ltLines.join('\n'),
+                                ),
+                              ],
+
+                              const SizedBox(height: 20),
+
+                              // LEARNING MODE
+                              _sectionHeading(
+                                'Learning Mode',
+                                Icons.menu_book_outlined,
+                              ),
+
+                              const SizedBox(height: 9),
+
+                              DropdownButtonFormField<String>(
+                                value: learningMode,
+                                isExpanded: true,
+                                decoration: _inputDecoration(
+                                  'Learning Mode',
+                                ),
+                                items: const [
+                                  DropdownMenuItem(
+                                    value: 'SpecificTime',
+                                    child: Text('Specific Time'),
+                                  ),
+                                  DropdownMenuItem(
+                                    value: 'FullTime',
+                                    child: Text('Full Time'),
+                                  ),
+                                ],
+                                onChanged: submitting
                                     ? null
                                     : (value) {
                                         if (value == null) return;
 
                                         setDialogState(() {
-                                          dialogDurationUnit = value;
+                                          learningMode = value;
+                                          dialogError = null;
                                         });
                                       },
                               ),
-                            ),
-                          ],
-                        ),
-                      ],
 
-                      const SizedBox(height: 18),
+                              if (learningMode == 'SpecificTime') ...[
+                                const SizedBox(height: 15),
 
-                      // COURSE PLAN
-                      _dialogSectionTitle('Course Plan'),
+                                _sectionHeading(
+                                  'Learning Duration',
+                                  Icons.timelapse,
+                                ),
 
-                      DropdownButtonFormField<String>(
-                        value: dialogPlanType,
-                        isExpanded: true,
-                        decoration: _dialogInputDecoration(
-                          'Select course plan',
-                        ),
-                        items: const [
-                          DropdownMenuItem(
-                            value: 'Normal',
-                            child: Text('Normal Course Plan'),
-                          ),
-                          DropdownMenuItem(
-                            value: 'Accelerated',
-                            child: Text('Accelerated Course Plan'),
-                          ),
-                        ],
-                        onChanged: dialogSubmitting
-                            ? null
-                            : (value) {
-                                if (value == null) return;
+                                const SizedBox(height: 9),
 
-                                setDialogState(() {
-                                  dialogPlanType = value;
-                                });
-                              },
-                      ),
-
-                      if (dialogPlanType == 'Normal') ...[
-                        const SizedBox(height: 8),
-                        const Text(
-                          'The normal plan uses the duration and classes per '
-                          'week configured by the admin for this course.',
-                          style: TextStyle(
-                            fontSize: 11,
-                            color: Colors.grey,
-                          ),
-                        ),
-                      ],
-
-                      if (dialogPlanType == 'Accelerated') ...[
-                        const SizedBox(height: 10),
-
-                        Container(
-                          padding: const EdgeInsets.all(10),
-                          decoration: BoxDecoration(
-                            color: Colors.orange.shade50,
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(
-                              color: Colors.orange.shade200,
-                            ),
-                          ),
-                          child: Text(
-                            'Accelerated plan must finish in fewer weeks than '
-                            'the standard course, while keeping the same total '
-                            'number of classes (weeks × classes per week).',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: Colors.orange.shade900,
-                            ),
-                          ),
-                        ),
-
-                        const SizedBox(height: 12),
-
-                        _dialogSectionTitle('Requested Duration (Weeks)'),
-
-                        TextField(
-                          controller: weeksController,
-                          enabled: !dialogSubmitting,
-                          keyboardType: TextInputType.number,
-                          inputFormatters: [
-                            FilteringTextInputFormatter.digitsOnly,
-                          ],
-                          decoration: _dialogInputDecoration(
-                            'Example: 8',
-                          ),
-                        ),
-
-                        const SizedBox(height: 12),
-
-                        _dialogSectionTitle('Classes Per Week'),
-
-                        TextField(
-                          controller: classesController,
-                          enabled: !dialogSubmitting,
-                          keyboardType: TextInputType.number,
-                          inputFormatters: [
-                            FilteringTextInputFormatter.digitsOnly,
-                          ],
-                          decoration: _dialogInputDecoration(
-                            'Example: 2',
-                          ),
-                        ),
-                      ],
-
-                      const SizedBox(height: 18),
-
-                      // START DATE
-                      _dialogSectionTitle('Course Start Date'),
-
-                      InkWell(
-                        onTap: dialogSubmitting
-                            ? null
-                            : () async {
-                                final DateTime? picked = await showDatePicker(
-                                  context: dialogContext,
-                                  initialDate: selectedStartDate,
-                                  firstDate: today,
-                                  lastDate: DateTime(2100),
-                                  builder: (context, child) {
-                                    return Theme(
-                                      data: Theme.of(context).copyWith(
-                                        colorScheme: const ColorScheme.light(
-                                          primary: primaryColor,
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: TextField(
+                                        controller: durationController,
+                                        enabled: !submitting,
+                                        keyboardType: TextInputType.number,
+                                        inputFormatters: [
+                                          FilteringTextInputFormatter.digitsOnly,
+                                        ],
+                                        decoration: _inputDecoration(
+                                          'Duration',
+                                          hint: 'Enter duration',
                                         ),
                                       ),
-                                      child: child!,
-                                    );
-                                  },
-                                );
+                                    ),
 
-                                if (picked != null) {
-                                  setDialogState(() {
-                                    selectedStartDate = picked;
-                                  });
-                                }
-                              },
-                        child: Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.all(13),
-                          decoration: BoxDecoration(
-                            border: Border.all(
-                              color: Colors.grey.shade300,
-                            ),
-                            borderRadius: BorderRadius.circular(11),
-                          ),
-                          child: Row(
-                            children: [
-                              const Icon(
-                                Icons.calendar_today_outlined,
-                                color: primaryColor,
+                                    const SizedBox(width: 10),
+
+                                    Expanded(
+                                      child: DropdownButtonFormField<String>(
+                                        value: durationUnit,
+                                        isExpanded: true,
+                                        decoration: _inputDecoration(
+                                          'Unit',
+                                        ),
+                                        items: const [
+                                          DropdownMenuItem(
+                                            value: 'Hours',
+                                            child: Text('Hours'),
+                                          ),
+                                          DropdownMenuItem(
+                                            value: 'Days',
+                                            child: Text('Days'),
+                                          ),
+                                          DropdownMenuItem(
+                                            value: 'Weeks',
+                                            child: Text('Weeks'),
+                                          ),
+                                        ],
+                                        onChanged: submitting
+                                            ? null
+                                            : (value) {
+                                                if (value == null) return;
+
+                                                setDialogState(() {
+                                                  durationUnit = value;
+                                                });
+                                              },
+                                      ),
+                                    ),
+                                  ],
+                                ),
+
+                                const SizedBox(height: 7),
+
+                                const Text(
+                                  'Enter how long you want to receive learning support.',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: secondaryTextColor,
+                                  ),
+                                ),
+                              ],
+
+                              const SizedBox(height: 22),
+
+                              // COURSE PLAN
+                              _sectionHeading(
+                                'Course Plan',
+                                Icons.school_outlined,
                               ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Text(
-                                  _formatDate(selectedStartDate),
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w600,
+
+                              const SizedBox(height: 9),
+
+                              DropdownButtonFormField<String>(
+                                value: planType,
+                                isExpanded: true,
+                                decoration: _inputDecoration(
+                                  'Select Course Plan',
+                                ),
+                                items: const [
+                                  DropdownMenuItem(
+                                    value: 'Normal',
+                                    child: Text('Normal Course Plan'),
+                                  ),
+                                  DropdownMenuItem(
+                                    value: 'Accelerated',
+                                    child: Text('Accelerated Course Plan'),
+                                  ),
+                                ],
+                                onChanged: submitting
+                                    ? null
+                                    : (value) {
+                                        if (value == null) return;
+
+                                        setDialogState(() {
+                                          planType = value;
+                                          dialogError = null;
+                                        });
+                                      },
+                              ),
+
+                              if (!isAccelerated) ...[
+                                const SizedBox(height: 10),
+
+                                _informationBox(
+                                  icon: Icons.verified_outlined,
+                                  color: primaryColor,
+                                  background: const Color(0xffEAF6F3),
+                                  message:
+                                      'Your course will follow the standard duration and classes per week configured by the administrator. '
+                                      'No custom course duration is required.',
+                                ),
+                              ],
+
+                              if (isAccelerated) ...[
+                                const SizedBox(height: 12),
+
+                                _informationBox(
+                                  icon: Icons.speed,
+                                  color: Colors.orange.shade900,
+                                  background: Colors.orange.shade50,
+                                  message:
+                                      'An accelerated plan must finish in fewer weeks while maintaining exactly the same total number of classes as the standard course.',
+                                ),
+
+                                const SizedBox(height: 15),
+
+                                TextField(
+                                  controller: weeksController,
+                                  enabled: !submitting,
+                                  keyboardType: TextInputType.number,
+                                  inputFormatters: [
+                                    FilteringTextInputFormatter.digitsOnly,
+                                  ],
+                                  decoration: _inputDecoration(
+                                    'Requested Duration (Weeks)',
+                                    hint: 'Example: 8',
+                                    icon: Icons.calendar_month_outlined,
+                                  ),
+                                ),
+
+                                const SizedBox(height: 12),
+
+                                TextField(
+                                  controller: classesController,
+                                  enabled: !submitting,
+                                  keyboardType: TextInputType.number,
+                                  inputFormatters: [
+                                    FilteringTextInputFormatter.digitsOnly,
+                                  ],
+                                  decoration: _inputDecoration(
+                                    'Classes Per Week',
+                                    hint: 'Example: 2',
+                                    icon: Icons.event_repeat,
+                                  ),
+                                ),
+
+                                const SizedBox(height: 9),
+
+                                const Text(
+                                  'Example: 8 weeks × 2 classes = 16 total classes. '
+                                  'The backend verifies this against the admin course plan.',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: secondaryTextColor,
+                                    height: 1.4,
+                                  ),
+                                ),
+                              ],
+
+                              const SizedBox(height: 22),
+
+                              // START DATE
+                              _sectionHeading(
+                                'Course Start Date',
+                                Icons.calendar_today_outlined,
+                              ),
+
+                              const SizedBox(height: 9),
+
+                              InkWell(
+                                onTap: submitting
+                                    ? null
+                                    : () async {
+                                        final picked = await showDatePicker(
+                                          context: dialogContext,
+                                          initialDate: startDate,
+                                          firstDate: today,
+                                          lastDate: DateTime(2100),
+                                          builder: (context, child) {
+                                            return Theme(
+                                              data: Theme.of(context).copyWith(
+                                                colorScheme:
+                                                    const ColorScheme.light(
+                                                  primary: primaryColor,
+                                                ),
+                                              ),
+                                              child: child!,
+                                            );
+                                          },
+                                        );
+
+                                        if (picked != null) {
+                                          setDialogState(() {
+                                            startDate = picked;
+                                          });
+                                        }
+                                      },
+                                child: Container(
+                                  width: double.infinity,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                    vertical: 15,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xffFAFBFC),
+                                    border: Border.all(
+                                      color: Colors.grey.shade300,
+                                    ),
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      const Icon(
+                                        Icons.calendar_month_outlined,
+                                        color: primaryColor,
+                                      ),
+                                      const SizedBox(width: 12),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            const Text(
+                                              'Start Date',
+                                              style: TextStyle(
+                                                color: secondaryTextColor,
+                                                fontSize: 11,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 4),
+                                            Text(
+                                              _formatDate(startDate),
+                                              style: const TextStyle(
+                                                fontWeight: FontWeight.bold,
+                                                fontSize: 14,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      const Icon(
+                                        Icons.edit_calendar_outlined,
+                                        color: primaryColor,
+                                      ),
+                                    ],
                                   ),
                                 ),
                               ),
-                              const Icon(
-                                Icons.edit_calendar_outlined,
-                                color: Colors.grey,
-                              ),
+
+                              const SizedBox(height: 18),
+
+                              // ERROR
+                              if (dialogError != null)
+                                _informationBox(
+                                  icon: Icons.error_outline,
+                                  color: Colors.red.shade800,
+                                  background: Colors.red.shade50,
+                                  message: dialogError!,
+                                ),
                             ],
                           ),
                         ),
                       ),
 
-                      // INLINE ERROR (snackbar would be hidden behind dialog)
-                      if (dialogError != null) ...[
-                        const SizedBox(height: 14),
-                        Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.all(10),
-                          decoration: BoxDecoration(
-                            color: Colors.red.shade50,
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(color: Colors.red.shade200),
-                          ),
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Icon(
-                                Icons.error_outline,
-                                size: 17,
-                                color: Colors.red.shade700,
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  dialogError!,
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    height: 1.4,
-                                    color: Colors.red.shade800,
-                                  ),
-                                ),
-                              ),
-                            ],
+                      // FOOTER BUTTONS
+                      Container(
+                        padding: const EdgeInsets.fromLTRB(
+                          18,
+                          12,
+                          18,
+                          18,
+                        ),
+                        decoration: BoxDecoration(
+                          border: Border(
+                            top: BorderSide(
+                              color: Colors.grey.shade200,
+                            ),
                           ),
                         ),
-                      ],
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: OutlinedButton(
+                                onPressed: submitting
+                                    ? null
+                                    : () => Navigator.pop(dialogContext),
+                                style: OutlinedButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 15,
+                                  ),
+                                  foregroundColor: textColor,
+                                  side: BorderSide(
+                                    color: Colors.grey.shade300,
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                ),
+                                child: const Text('Cancel'),
+                              ),
+                            ),
+
+                            const SizedBox(width: 11),
+
+                            Expanded(
+                              flex: 2,
+                              child: ElevatedButton(
+                                onPressed: submitting
+                                    ? null
+                                    : () async {
+                                        // Validate learning duration.
+                                        int? duration;
+
+                                        if (learningMode == 'SpecificTime') {
+                                          duration = int.tryParse(
+                                            durationController.text.trim(),
+                                          );
+
+                                          if (duration == null ||
+                                              duration <= 0) {
+                                            setDialogState(() {
+                                              dialogError =
+                                                  'Please enter a valid learning duration.';
+                                            });
+                                            return;
+                                          }
+                                        }
+
+                                        // Validate accelerated plan.
+                                        int? requestedWeeks;
+                                        int? requestedClasses;
+
+                                        if (isAccelerated) {
+                                          requestedWeeks = int.tryParse(
+                                            weeksController.text.trim(),
+                                          );
+
+                                          requestedClasses = int.tryParse(
+                                            classesController.text.trim(),
+                                          );
+
+                                          if (requestedWeeks == null ||
+                                              requestedWeeks <= 0) {
+                                            setDialogState(() {
+                                              dialogError =
+                                                  'Please enter a valid requested duration.';
+                                            });
+                                            return;
+                                          }
+
+                                          if (requestedClasses == null ||
+                                              requestedClasses <= 0) {
+                                            setDialogState(() {
+                                              dialogError =
+                                                  'Please enter valid classes per week.';
+                                            });
+                                            return;
+                                          }
+                                        }
+
+                                        // Check date.
+                                        final selectedDate = DateTime(
+                                          startDate.year,
+                                          startDate.month,
+                                          startDate.day,
+                                        );
+
+                                        if (selectedDate.isBefore(today)) {
+                                          setDialogState(() {
+                                            dialogError =
+                                                'Start date cannot be in the past.';
+                                          });
+                                          return;
+                                        }
+
+                                        // Recheck common availability.
+                                        if (!_selectedSlotAvailableForAllTutors()) {
+                                          setDialogState(() {
+                                            dialogError =
+                                                'Selected time is not available for all selected tutors.';
+                                          });
+                                          return;
+                                        }
+
+                                        setDialogState(() {
+                                          submitting = true;
+                                          dialogError = null;
+                                        });
+
+                                        final result = await _submitRequest(
+                                          orderedTutorIds: orderedIds,
+                                          learningMode: learningMode,
+                                          learningDuration: duration,
+                                          learningDurationUnit:
+                                              learningMode == 'SpecificTime'
+                                                  ? durationUnit
+                                                  : null,
+                                          planType: planType,
+                                          requestedDurationWeeks:
+                                              requestedWeeks,
+                                          requestedClassesPerWeek:
+                                              requestedClasses,
+                                          startDate: startDate,
+                                        );
+
+                                        if (!dialogContext.mounted) return;
+
+                                        if (result.success) {
+                                          Navigator.pop(dialogContext);
+
+                                          if (!mounted) return;
+
+                                          setState(() {
+                                            _clearAllSelection();
+                                          });
+
+                                          _showSuccessDialog(
+                                            result.data,
+                                            ltLines,
+                                            orderedIds.length,
+                                          );
+                                        } else {
+                                          setDialogState(() {
+                                            submitting = false;
+                                            dialogError = result.message;
+                                          });
+                                        }
+                                      },
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: primaryColor,
+                                  foregroundColor: Colors.white,
+                                  disabledBackgroundColor:
+                                      Colors.grey.shade400,
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 15,
+                                  ),
+                                  elevation: 0,
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                ),
+                                child: submitting
+                                    ? const SizedBox(
+                                        height: 19,
+                                        width: 19,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                          color: Colors.white,
+                                        ),
+                                      )
+                                    : const Text(
+                                        'Send Request',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                      ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                     ],
                   ),
                 ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: dialogSubmitting
-                      ? null
-                      : () {
-                          Navigator.pop(dialogContext);
-                        },
-                  child: const Text('Cancel'),
-                ),
-                ElevatedButton(
-                  onPressed: dialogSubmitting
-                      ? null
-                      : () async {
-                          // ---------- Validate learning duration ----------
-                          int? duration;
-
-                          if (dialogLearningMode == 'SpecificTime') {
-                            duration = int.tryParse(
-                              durationController.text.trim(),
-                            );
-
-                            if (duration == null || duration <= 0) {
-                              setDialogState(() {
-                                dialogError =
-                                    'Please enter a valid learning duration.';
-                              });
-                              return;
-                            }
-                          }
-
-                          // ---------- Validate accelerated plan ----------
-                          int? requestedWeeks;
-                          int? requestedClasses;
-
-                          if (dialogPlanType == 'Accelerated') {
-                            requestedWeeks = int.tryParse(
-                              weeksController.text.trim(),
-                            );
-
-                            requestedClasses = int.tryParse(
-                              classesController.text.trim(),
-                            );
-
-                            if (requestedWeeks == null || requestedWeeks <= 0) {
-                              setDialogState(() {
-                                dialogError =
-                                    'Please enter a valid accelerated duration.';
-                              });
-                              return;
-                            }
-
-                            if (requestedClasses == null ||
-                                requestedClasses <= 0) {
-                              setDialogState(() {
-                                dialogError =
-                                    'Please enter valid classes per week.';
-                              });
-                              return;
-                            }
-                          }
-
-                          // ---------- Recheck slot ----------
-                          if (!_selectedSlotAvailableForAllTutors()) {
-                            setDialogState(() {
-                              dialogError =
-                                  'Selected time is not available for all tutors.';
-                            });
-                            return;
-                          }
-
-                          setDialogState(() {
-                            dialogSubmitting = true;
-                            dialogError = null;
-                          });
-
-                          final _BookingResult result =
-                              await _submitRequest(
-                            learningMode: dialogLearningMode,
-                            learningDuration: duration,
-                            learningDurationUnit:
-                                dialogLearningMode == 'SpecificTime'
-                                    ? dialogDurationUnit
-                                    : null,
-                            planType: dialogPlanType,
-                            requestedDurationWeeks: requestedWeeks,
-                            requestedClassesPerWeek: requestedClasses,
-                            startDate: selectedStartDate,
-                          );
-
-                          if (result.success) {
-                            if (dialogContext.mounted) {
-                              Navigator.pop(dialogContext);
-                            }
-
-                            if (!mounted) return;
-
-                            setState(() {
-                              _clearAllSelection();
-                            });
-
-                            _showSuccessDialog(
-                              result.data,
-                              ltLines,
-                              orderedIds.length,
-                            );
-                          } else {
-                            if (!dialogContext.mounted) return;
-
-                            setDialogState(() {
-                              dialogSubmitting = false;
-                              dialogError = result.message;
-                            });
-                          }
-                        },
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: primaryColor,
-                    foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                  ),
-                  child: dialogSubmitting
-                      ? const SizedBox(
-                          height: 18,
-                          width: 18,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Colors.white,
-                          ),
-                        )
-                      : const Text('Send Request'),
-                ),
-              ],
-            );
-          },
-        );
-      },
-    );
-
-    // Dispose after the dialog exit animation has finished.
-    Future.delayed(const Duration(milliseconds: 500), () {
+              );
+            },
+          );
+        },
+      );
+    } finally {
       durationController.dispose();
       weeksController.dispose();
       classesController.dispose();
-    });
+    }
   }
 
   // ============================================================
-  // DIALOG UI HELPERS
+  // DIALOG HELPERS
   // ============================================================
 
-  Widget _dialogSectionTitle(String title) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 7),
-      child: Text(
-        title,
-        style: const TextStyle(
-          fontSize: 13,
-          fontWeight: FontWeight.bold,
-          color: Colors.black87,
+  Widget _sectionHeading(String title, IconData icon) {
+    return Row(
+      children: [
+        Icon(icon, size: 18, color: primaryColor),
+        const SizedBox(width: 8),
+        Text(
+          title,
+          style: const TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.bold,
+            color: textColor,
+          ),
         ),
-      ),
+      ],
     );
   }
 
-  Widget _dialogInfoBox(IconData icon, String text) {
+  Widget _dialogInfoCard({
+    required IconData icon,
+    required String text,
+  }) {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(11),
+      margin: const EdgeInsets.only(top: 9),
+      padding: const EdgeInsets.all(13),
       decoration: BoxDecoration(
-        color: const Color(0xffEFF8F6),
-        borderRadius: BorderRadius.circular(10),
+        color: const Color(0xffEAF6F3),
+        borderRadius: BorderRadius.circular(12),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(icon, color: primaryColor, size: 19),
-          const SizedBox(width: 9),
+          Icon(icon, size: 19, color: primaryColor),
+          const SizedBox(width: 10),
           Expanded(
             child: Text(
               text,
               style: const TextStyle(
+                color: darkPrimaryColor,
                 fontSize: 12,
                 height: 1.5,
-                color: darkPrimaryColor,
                 fontWeight: FontWeight.w600,
               ),
             ),
@@ -1196,38 +1470,49 @@ class _StudentFindTutorNonVisitingState
     );
   }
 
-  InputDecoration _dialogInputDecoration(String hint) {
-    return InputDecoration(
-      hintText: hint,
-      isDense: true,
-      contentPadding: const EdgeInsets.symmetric(
-        horizontal: 12,
-        vertical: 13,
-      ),
-      border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(10),
-      ),
-      enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(10),
-        borderSide: BorderSide(
-          color: Colors.grey.shade300,
+  Widget _informationBox({
+    required IconData icon,
+    required Color color,
+    required Color background,
+    required String message,
+  }) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: background,
+        borderRadius: BorderRadius.circular(11),
+        border: Border.all(
+          color: color.withOpacity(0.15),
         ),
       ),
-      focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(10),
-        borderSide: const BorderSide(
-          color: primaryColor,
-        ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, size: 18, color: color),
+          const SizedBox(width: 9),
+          Expanded(
+            child: Text(
+              message,
+              style: TextStyle(
+                fontSize: 11,
+                height: 1.5,
+                color: color,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
 
   // ============================================================
-  // CREATE REQUEST
+  // CREATE REQUEST API
   // POST /api/Student/create-request
   // ============================================================
 
   Future<_BookingResult> _submitRequest({
+    required List<int> orderedTutorIds,
     required String learningMode,
     required int? learningDuration,
     required String? learningDurationUnit,
@@ -1236,7 +1521,7 @@ class _StudentFindTutorNonVisitingState
     required int? requestedClassesPerWeek,
     required DateTime startDate,
   }) async {
-    if (selectedTutorIds.isEmpty ||
+    if (orderedTutorIds.isEmpty ||
         selectedDay == null ||
         selectedTime == null) {
       return const _BookingResult(
@@ -1248,41 +1533,63 @@ class _StudentFindTutorNonVisitingState
     if (!_selectedSlotAvailableForAllTutors()) {
       return const _BookingResult(
         success: false,
-        message: 'The selected slot is not available for all selected tutors.',
+        message:
+            'The selected slot is not available for all selected tutors.',
       );
     }
 
-    if (mounted) {
-      setState(() {
-        isSubmitting = true;
-      });
-    }
+    setState(() {
+      isSubmitting = true;
+    });
 
     try {
       final bool isSpecific = learningMode == 'SpecificTime';
       final bool isAccelerated = planType == 'Accelerated';
 
+      // ========================================================
+      // EXACT BACKEND REQUEST DTO
+      // ========================================================
+
       final Map<String, dynamic> requestBody = {
-        // Order matters: first tutor = Pending, others = Queued.
-        'tutor_ids': selectedTutorIds.toList(),
+        // Ordered list:
+        // First tutor = Pending.
+        // Remaining tutors = Queued.
+        'tutor_ids': orderedTutorIds,
+
         'course_id': widget.courseId,
+
         'day': selectedDay!.trim(),
+
         'time': selectedTime!.trim(),
 
+        // Learning information.
         'learning_mode': learningMode,
-        'learning_duration': isSpecific ? learningDuration : null,
-        'learning_duration_unit': isSpecific ? learningDurationUnit : null,
 
+        // Required only for SpecificTime.
+        if (isSpecific) ...{
+          'learning_duration': learningDuration,
+          'learning_duration_unit': learningDurationUnit,
+        },
+
+        // Course plan.
         'plan_type': planType,
-        'requested_duration_weeks':
-            isAccelerated ? requestedDurationWeeks : null,
-        'requested_classes_per_week':
-            isAccelerated ? requestedClassesPerWeek : null,
 
+        // Required only for Accelerated.
+        if (isAccelerated) ...{
+          'requested_duration_weeks': requestedDurationWeeks,
+          'requested_classes_per_week': requestedClassesPerWeek,
+        },
+
+        // Backend accepts yyyy-MM-dd.
         'start_date': _formatDate(startDate),
       };
 
-      debugPrint('CREATE REQUEST BODY: $requestBody');
+      debugPrint('========================================');
+      debugPrint('CREATE REQUEST API');
+      debugPrint('========================================');
+      debugPrint(
+        const JsonEncoder.withIndent('  ').convert(requestBody),
+      );
 
       final response = await ApiClient.post(
         '/api/Student/create-request',
@@ -1294,22 +1601,36 @@ class _StudentFindTutorNonVisitingState
       try {
         responseData = await ApiClient.decodeJson(response);
       } catch (_) {
-        responseData = null;
+        try {
+          responseData = jsonDecode(response.body);
+        } catch (_) {
+          responseData = null;
+        }
       }
 
-      if (mounted) {
-        setState(() {
-          isSubmitting = false;
-        });
+      debugPrint('CREATE REQUEST STATUS: ${response.statusCode}');
+      debugPrint('CREATE REQUEST RESPONSE: ${response.body}');
+
+      if (!mounted) {
+        return const _BookingResult(
+          success: false,
+          message: 'Screen is no longer available.',
+        );
       }
 
-      if (response.statusCode >= 200 && response.statusCode < 300) {
-        final Map<String, dynamic> result = responseData is Map
-            ? Map<String, dynamic>.from(responseData)
-            : {};
+      setState(() {
+        isSubmitting = false;
+      });
+
+      if (response.statusCode >= 200 &&
+          response.statusCode < 300) {
+        final Map<String, dynamic> result =
+            responseData is Map
+                ? Map<String, dynamic>.from(responseData)
+                : {};
 
         return _BookingResult(
-          success: true,
+          success: result['success'] != false,
           message: _value(
             result['message'],
             'Tutor request created successfully.',
@@ -1349,7 +1670,8 @@ class _StudentFindTutorNonVisitingState
     List<String> ltLines,
     int selectedCount,
   ) {
-    final String planType = _value(result['plan_type'], 'Normal');
+    final String planType =
+        _value(result['plan_type'], 'Normal');
 
     final String originalWeeks =
         _value(result['original_duration_weeks'], '-');
@@ -1363,119 +1685,230 @@ class _StudentFindTutorNonVisitingState
     final String requestedClasses =
         _value(result['requested_classes_per_week'], '-');
 
-    final String totalClasses = _value(result['total_classes'], '-');
+    final String totalClasses =
+        _value(result['total_classes'], '-');
 
-    final String startDate = _value(result['start_date'], '-');
+    final String startDate =
+        _value(result['start_date'], '-');
 
     final String totalTutors =
         _value(result['total_tutors'], selectedCount.toString());
 
-    final String deadlineRaw = _value(result['response_deadline']);
+    final String requestId =
+        _value(result['request_id'], '-');
+
+    final String groupId =
+        _value(result['request_group_id'], '-');
+
+    final String planId =
+        _value(result['plan_id'], '-');
+
+    final String deadline =
+        _value(result['response_deadline']);
+
+    final String currentTutor =
+        _value(result['current_tutor_id'], '-');
 
     final String message = _value(
       result['message'],
-      'Tutor request created successfully.',
+      'Your tutor request has been created successfully.',
     );
 
     showDialog(
       context: context,
       barrierDismissible: false,
       builder: (dialogContext) {
-        return AlertDialog(
+        return Dialog(
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(20),
+            borderRadius: BorderRadius.circular(22),
           ),
-          title: const Row(
-            children: [
-              Icon(
-                Icons.check_circle,
-                color: primaryColor,
-                size: 28,
-              ),
-              SizedBox(width: 9),
-              Expanded(
-                child: Text(
-                  'Request Sent',
-                  style: TextStyle(
-                    fontSize: 19,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          content: SingleChildScrollView(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(message),
-
-                const SizedBox(height: 14),
-
-                _successRow('Selected tutors', totalTutors),
-
-                _successRow('Plan type', planType),
-
-                _successRow(
-                  'Original course',
-                  '$originalWeeks weeks • $originalClasses classes/week',
-                ),
-
-                _successRow(
-                  'Requested course',
-                  '$requestedWeeks weeks • $requestedClasses classes/week',
-                ),
-
-                _successRow('Total classes', totalClasses),
-
-                _successRow('Start date', startDate),
-
-                if (deadlineRaw.isNotEmpty)
-                  _successRow(
-                    'First tutor must reply by',
-                    _formatDeadline(deadlineRaw),
-                  ),
-
-                for (final String line in ltLines)
-                  _successRow('LT Room', line),
-
-                const SizedBox(height: 13),
-
-                Container(
-                  padding: const EdgeInsets.all(11),
-                  decoration: BoxDecoration(
-                    color: Colors.orange.shade50,
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Text(
-                    'The first tutor receives your request first. '
-                    'If that tutor does not respond within the allowed time, '
-                    'the request moves to the next tutor in the queue.',
-                    style: TextStyle(
-                      fontSize: 12,
-                      height: 1.4,
-                      color: Colors.orange.shade900,
+          insetPadding: const EdgeInsets.symmetric(horizontal: 18),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 470),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(22),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    height: 68,
+                    width: 68,
+                    decoration: BoxDecoration(
+                      color: const Color(0xffE7F6F1),
+                      borderRadius: BorderRadius.circular(22),
+                    ),
+                    child: const Icon(
+                      Icons.check_circle_rounded,
+                      size: 42,
+                      color: primaryColor,
                     ),
                   ),
-                ),
-              ],
+
+                  const SizedBox(height: 14),
+
+                  const Text(
+                    'Request Sent Successfully!',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 19,
+                      color: textColor,
+                    ),
+                  ),
+
+                  const SizedBox(height: 7),
+
+                  Text(
+                    message,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: secondaryTextColor,
+                      fontSize: 12,
+                      height: 1.5,
+                    ),
+                  ),
+
+                  const SizedBox(height: 20),
+
+                  _successSection(
+                    title: 'Request Information',
+                    children: [
+                      _successRow('Request ID', requestId),
+                      _successRow('Request Group ID', groupId),
+                      _successRow('Plan ID', planId),
+                      _successRow('Current Tutor ID', currentTutor),
+                      _successRow('Selected Tutors', totalTutors),
+                    ],
+                  ),
+
+                  const SizedBox(height: 13),
+
+                  _successSection(
+                    title: 'Course Plan',
+                    children: [
+                      _successRow('Plan Type', planType),
+                      _successRow(
+                        'Original Duration',
+                        '$originalWeeks weeks',
+                      ),
+                      _successRow(
+                        'Original Classes/Week',
+                        originalClasses,
+                      ),
+                      _successRow(
+                        'Requested Duration',
+                        '$requestedWeeks weeks',
+                      ),
+                      _successRow(
+                        'Requested Classes/Week',
+                        requestedClasses,
+                      ),
+                      _successRow('Total Classes', totalClasses),
+                      _successRow('Start Date', startDate),
+                    ],
+                  ),
+
+                  if (deadline.isNotEmpty) ...[
+                    const SizedBox(height: 13),
+
+                    _successSection(
+                      title: 'Tutor Response',
+                      children: [
+                        _successRow(
+                          'Response Deadline',
+                          _formatDeadline(deadline),
+                        ),
+                      ],
+                    ),
+                  ],
+
+                  if (ltLines.isNotEmpty) ...[
+                    const SizedBox(height: 13),
+
+                    _successSection(
+                      title: 'LT Room Details',
+                      children: [
+                        for (final line in ltLines)
+                          _successRow('Room', line),
+                      ],
+                    ),
+                  ],
+
+                  const SizedBox(height: 15),
+
+                  _informationBox(
+                    icon: Icons.info_outline,
+                    color: Colors.orange.shade900,
+                    background: Colors.orange.shade50,
+                    message:
+                        'The first tutor receives your request first. '
+                        'Other tutors remain in the queue and are contacted '
+                        'according to their selection order.',
+                  ),
+
+                  const SizedBox(height: 20),
+
+                  SizedBox(
+                    width: double.infinity,
+                    height: 48,
+                    child: ElevatedButton(
+                      onPressed: () {
+                        Navigator.pop(dialogContext);
+                      },
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: primaryColor,
+                        foregroundColor: Colors.white,
+                        elevation: 0,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      child: const Text(
+                        'Done',
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
-          actions: [
-            ElevatedButton(
-              onPressed: () {
-                Navigator.pop(dialogContext);
-              },
-              style: ElevatedButton.styleFrom(
-                backgroundColor: primaryColor,
-                foregroundColor: Colors.white,
-              ),
-              child: const Text('Done'),
-            ),
-          ],
         );
       },
+    );
+  }
+
+  Widget _successSection({
+    required String title,
+    required List<Widget> children,
+  }) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(13),
+      decoration: BoxDecoration(
+        color: const Color(0xffF8FAFB),
+        borderRadius: BorderRadius.circular(13),
+        border: Border.all(
+          color: Colors.grey.shade200,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            title,
+            style: const TextStyle(
+              fontWeight: FontWeight.bold,
+              fontSize: 13,
+              color: primaryColor,
+            ),
+          ),
+          const SizedBox(height: 11),
+          ...children,
+        ],
+      ),
     );
   }
 
@@ -1490,8 +1923,8 @@ class _StudentFindTutorNonVisitingState
             child: Text(
               title,
               style: const TextStyle(
-                fontSize: 12,
-                color: Colors.grey,
+                fontSize: 11,
+                color: secondaryTextColor,
               ),
             ),
           ),
@@ -1499,9 +1932,11 @@ class _StudentFindTutorNonVisitingState
             flex: 6,
             child: Text(
               value,
+              textAlign: TextAlign.end,
               style: const TextStyle(
-                fontSize: 12,
+                fontSize: 11,
                 fontWeight: FontWeight.w600,
+                color: textColor,
               ),
             ),
           ),
@@ -1522,6 +1957,7 @@ class _StudentFindTutorNonVisitingState
         content: Text(message),
         behavior: SnackBarBehavior.floating,
         backgroundColor: Colors.red.shade700,
+        margin: const EdgeInsets.all(14),
       ),
     );
   }
@@ -1534,79 +1970,101 @@ class _StudentFindTutorNonVisitingState
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: backgroundColor,
+
       appBar: AppBar(
         backgroundColor: Colors.white,
-        elevation: 0,
         surfaceTintColor: Colors.white,
+        elevation: 0,
+
         leading: IconButton(
           onPressed: () => Navigator.pop(context),
           icon: const Icon(
             Icons.arrow_back_ios_new,
             size: 19,
-            color: Colors.black87,
+            color: textColor,
           ),
         ),
+
         title: Column(
           children: [
             const Text(
               'FIND NON-VISITING TUTORS',
               style: TextStyle(
                 fontSize: 10,
-                letterSpacing: 1,
-                color: Colors.grey,
+                letterSpacing: 1.1,
+                color: secondaryTextColor,
                 fontWeight: FontWeight.bold,
               ),
             ),
-            const SizedBox(height: 3),
+            const SizedBox(height: 4),
             Text(
               widget.courseName,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(
                 fontSize: 16,
-                color: Colors.black87,
+                color: textColor,
                 fontWeight: FontWeight.bold,
               ),
             ),
           ],
         ),
+
         centerTitle: true,
+
         actions: [
           IconButton(
-            onPressed: isLoading ? null : () => fetchTutors(),
+            onPressed: isLoading
+                ? null
+                : () => fetchTutors(),
             icon: const Icon(
-              Icons.refresh,
+              Icons.refresh_rounded,
               color: primaryColor,
             ),
           ),
         ],
       ),
+
       body: Column(
         children: [
           Expanded(
             child: RefreshIndicator(
               color: primaryColor,
-              onRefresh: () => fetchTutors(),
+              onRefresh: () async {
+                await fetchTutors();
+              },
               child: CustomScrollView(
                 physics: const AlwaysScrollableScrollPhysics(),
                 slivers: [
                   SliverToBoxAdapter(
                     child: Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+                      padding: const EdgeInsets.fromLTRB(
+                        16,
+                        16,
+                        16,
+                        12,
+                      ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           _buildInformationBanner(),
-                          const SizedBox(height: 13),
+
+                          const SizedBox(height: 16),
+
                           _buildSearchField(),
-                          const SizedBox(height: 12),
+
+                          const SizedBox(height: 15),
+
                           _buildSortSection(),
-                          const SizedBox(height: 13),
+
+                          const SizedBox(height: 19),
+
                           _buildListHeading(),
                         ],
                       ),
                     ),
                   ),
+
                   if (isLoading)
                     const SliverFillRemaining(
                       hasScrollBody: false,
@@ -1616,7 +2074,8 @@ class _StudentFindTutorNonVisitingState
                         ),
                       ),
                     )
-                  else if (errorMessage.isNotEmpty && filteredTutors.isEmpty)
+                  else if (errorMessage.isNotEmpty &&
+                      filteredTutors.isEmpty)
                     SliverFillRemaining(
                       hasScrollBody: false,
                       child: _buildErrorView(),
@@ -1628,7 +2087,12 @@ class _StudentFindTutorNonVisitingState
                     )
                   else
                     SliverPadding(
-                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+                      padding: const EdgeInsets.fromLTRB(
+                        16,
+                        0,
+                        16,
+                        20,
+                      ),
                       sliver: SliverList(
                         delegate: SliverChildBuilderDelegate(
                           (context, index) {
@@ -1644,7 +2108,9 @@ class _StudentFindTutorNonVisitingState
               ),
             ),
           ),
-          if (selectedTutorIds.isNotEmpty) _buildBottomBookingBar(),
+
+          if (selectedTutorIds.isNotEmpty)
+            _buildBottomBookingBar(),
         ],
       ),
     );
@@ -1656,12 +2122,17 @@ class _StudentFindTutorNonVisitingState
 
   Widget _buildInformationBanner() {
     return Container(
-      padding: const EdgeInsets.all(13),
+      padding: const EdgeInsets.all(15),
       decoration: BoxDecoration(
-        color: const Color(0xffE8F5F2),
-        borderRadius: BorderRadius.circular(14),
+        gradient: const LinearGradient(
+          colors: [
+            Color(0xffE9F7F3),
+            Color(0xffF3FAF8),
+          ],
+        ),
+        borderRadius: BorderRadius.circular(15),
         border: Border.all(
-          color: const Color(0xffC9E7E0),
+          color: const Color(0xffD0EAE2),
         ),
       ),
       child: const Row(
@@ -1670,20 +2141,33 @@ class _StudentFindTutorNonVisitingState
           Icon(
             Icons.meeting_room_outlined,
             color: primaryColor,
-            size: 22,
+            size: 24,
           ),
-          SizedBox(width: 10),
+          SizedBox(width: 11),
           Expanded(
-            child: Text(
-              'Non-Visiting tutors teach in an LT room. Only slots that match '
-              'your schedule and have free LT capacity are shown. '
-              'Select one or more tutors, then choose a common day and time. '
-              'Tutors are contacted one by one in the order you select them.',
-              style: TextStyle(
-                color: darkPrimaryColor,
-                fontSize: 12,
-                height: 1.45,
-              ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Non-Visiting Tutors',
+                  style: TextStyle(
+                    color: darkPrimaryColor,
+                    fontSize: 14,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                SizedBox(height: 5),
+                Text(
+                  'These tutors teach in an LT room. Select one or more tutors, '
+                  'then choose a common available day and time. '
+                  'Tutors are contacted one by one in your selection order.',
+                  style: TextStyle(
+                    color: darkPrimaryColor,
+                    fontSize: 11,
+                    height: 1.5,
+                  ),
+                ),
+              ],
             ),
           ),
         ],
@@ -1697,27 +2181,32 @@ class _StudentFindTutorNonVisitingState
 
   Widget _buildSearchField() {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 13),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(13),
         border: Border.all(
           color: Colors.grey.shade200,
         ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.025),
+            blurRadius: 9,
+            offset: const Offset(0, 3),
+          ),
+        ],
       ),
       child: TextField(
         controller: searchController,
         decoration: InputDecoration(
-          icon: const Icon(
+          hintText: 'Search tutor by name or institute...',
+          hintStyle: TextStyle(
+            fontSize: 12,
+            color: Colors.grey.shade500,
+          ),
+          prefixIcon: const Icon(
             Icons.search,
             color: primaryColor,
           ),
-          hintText: 'Search tutor by name or institute...',
-          hintStyle: TextStyle(
-            fontSize: 13,
-            color: Colors.grey.shade500,
-          ),
-          border: InputBorder.none,
           suffixIcon: searchController.text.isNotEmpty
               ? IconButton(
                   onPressed: () {
@@ -1726,6 +2215,10 @@ class _StudentFindTutorNonVisitingState
                   icon: const Icon(Icons.close),
                 )
               : null,
+          border: InputBorder.none,
+          contentPadding: const EdgeInsets.symmetric(
+            vertical: 15,
+          ),
         ),
       ),
     );
@@ -1740,13 +2233,29 @@ class _StudentFindTutorNonVisitingState
       scrollDirection: Axis.horizontal,
       child: Row(
         children: [
-          _sortButton('feedback', 'Feedback', Icons.star_outline),
+          _sortButton(
+            'feedback',
+            'Feedback',
+            Icons.star_outline,
+          ),
           const SizedBox(width: 8),
-          _sortButton('fee', 'Payment', Icons.payments_outlined),
+          _sortButton(
+            'fee',
+            'Payment',
+            Icons.payments_outlined,
+          ),
           const SizedBox(width: 8),
-          _sortButton('institute', 'Institute', Icons.school_outlined),
+          _sortButton(
+            'institute',
+            'Institute',
+            Icons.school_outlined,
+          ),
           const SizedBox(width: 8),
-          _sortButton('grade', 'Grade', Icons.menu_book_outlined),
+          _sortButton(
+            'grade',
+            'Grade',
+            Icons.menu_book_outlined,
+          ),
         ],
       ),
     );
@@ -1762,9 +2271,7 @@ class _StudentFindTutorNonVisitingState
     return OutlinedButton.icon(
       onPressed: isLoading || active
           ? null
-          : () {
-              fetchTutors(sort: value);
-            },
+          : () => fetchTutors(sort: value),
       icon: Icon(
         icon,
         size: 16,
@@ -1773,23 +2280,24 @@ class _StudentFindTutorNonVisitingState
       label: Text(
         label,
         style: TextStyle(
-          fontSize: 12,
+          fontSize: 11,
           fontWeight: FontWeight.w600,
-          color: active ? Colors.white : Colors.black87,
+          color: active ? Colors.white : textColor,
         ),
       ),
       style: OutlinedButton.styleFrom(
         backgroundColor: active ? primaryColor : Colors.white,
-        disabledBackgroundColor: active ? primaryColor : Colors.white,
+        disabledBackgroundColor:
+            active ? primaryColor : Colors.white,
         side: BorderSide(
           color: active ? primaryColor : Colors.grey.shade300,
         ),
         padding: const EdgeInsets.symmetric(
-          horizontal: 12,
-          vertical: 9,
+          horizontal: 13,
+          vertical: 10,
         ),
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.circular(25),
         ),
       ),
     );
@@ -1808,16 +2316,26 @@ class _StudentFindTutorNonVisitingState
             style: TextStyle(
               fontSize: 17,
               fontWeight: FontWeight.bold,
-              color: Colors.black87,
+              color: textColor,
             ),
           ),
         ),
-        Text(
-          '${filteredTutors.length} found',
-          style: const TextStyle(
-            fontSize: 12,
-            color: primaryColor,
-            fontWeight: FontWeight.w600,
+        Container(
+          padding: const EdgeInsets.symmetric(
+            horizontal: 11,
+            vertical: 6,
+          ),
+          decoration: BoxDecoration(
+            color: const Color(0xffE8F5F2),
+            borderRadius: BorderRadius.circular(20),
+          ),
+          child: Text(
+            '${filteredTutors.length} found',
+            style: const TextStyle(
+              color: darkPrimaryColor,
+              fontWeight: FontWeight.bold,
+              fontSize: 11,
+            ),
           ),
         ),
       ],
@@ -1825,7 +2343,7 @@ class _StudentFindTutorNonVisitingState
   }
 
   // ============================================================
-  // EMPTY / ERROR VIEW
+  // EMPTY / ERROR
   // ============================================================
 
   Widget _buildEmptyView() {
@@ -1836,25 +2354,26 @@ class _StudentFindTutorNonVisitingState
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             Icon(
-              Icons.search_off,
-              size: 55,
+              Icons.search_off_rounded,
+              size: 60,
               color: Colors.grey.shade400,
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 13),
             const Text(
               'No tutors found',
               style: TextStyle(
                 fontWeight: FontWeight.bold,
                 fontSize: 17,
+                color: textColor,
               ),
             ),
-            const SizedBox(height: 6),
+            const SizedBox(height: 7),
             const Text(
               'Try another search or refresh the tutor list.',
               textAlign: TextAlign.center,
               style: TextStyle(
-                color: Colors.grey,
-                fontSize: 13,
+                color: secondaryTextColor,
+                fontSize: 12,
               ),
             ),
           ],
@@ -1871,25 +2390,29 @@ class _StudentFindTutorNonVisitingState
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             Icon(
-              errorIsNotFound ? Icons.info_outline : Icons.error_outline,
-              size: 50,
+              errorIsNotFound
+                  ? Icons.info_outline
+                  : Icons.error_outline,
+              size: 55,
               color: errorIsNotFound
                   ? Colors.orange.shade400
-                  : Colors.red.shade300,
+                  : Colors.red.shade400,
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 13),
             Text(
               errorMessage,
               textAlign: TextAlign.center,
               style: const TextStyle(
-                color: Colors.grey,
-                fontSize: 13,
-                height: 1.4,
+                color: secondaryTextColor,
+                fontSize: 12,
+                height: 1.5,
               ),
             ),
-            const SizedBox(height: 15),
+            const SizedBox(height: 18),
             ElevatedButton.icon(
-              onPressed: () => fetchTutors(),
+              onPressed: isLoading
+                  ? null
+                  : () => fetchTutors(),
               icon: const Icon(Icons.refresh),
               label: const Text('Try Again'),
               style: ElevatedButton.styleFrom(
@@ -1912,58 +2435,90 @@ class _StudentFindTutorNonVisitingState
 
     final int? tutorId = _getTutorId(tutor);
 
-    final String name = _value(tutor['tutor_name'], 'Tutor');
+    final String name = _value(
+      tutor['tutor_name'],
+      'Tutor',
+    );
 
-    final String qualification =
-        _value(tutor['qualification'], 'Not specified');
+    final String qualification = _value(
+      tutor['qualification'],
+      'Not specified',
+    );
 
-    final String experience = _value(tutor['experience'], 'Not specified');
+    final String experience = _value(
+      tutor['experience'],
+      'Not specified',
+    );
 
-    final String institute = _value(tutor['institute'], 'Not specified');
+    final String institute = _value(
+      tutor['institute'],
+      'Not specified',
+    );
 
-    final String grade = _value(tutor['grade'], 'Not specified');
+    final String grade = _value(
+      tutor['grade'],
+      'Not specified',
+    );
 
-    final String location = _value(tutor['location'], 'Not specified');
+    final String location = _value(
+      tutor['location'],
+      'Not specified',
+    );
 
-    final String teachingMode = _value(tutor['teaching_mode'], 'Non-Visiting');
+    final String teachingMode = _value(
+      tutor['teaching_mode'],
+      'Non-Visiting',
+    );
 
-    final double rating = _toDouble(tutor['average_rating']);
+    final double rating = _toDouble(
+      tutor['average_rating'],
+    );
 
-    final int reviews = _toInt(tutor['total_reviews']);
+    final int reviews = _toInt(
+      tutor['total_reviews'],
+    );
 
-    final String fee = _formatRate(tutor['hourly_rate']);
+    final String fee = _formatRate(
+      tutor['hourly_rate'],
+    );
 
     final bool selected = _isTutorSelected(tutorId);
 
     final int queueNumber = _tutorQueueNumber(tutorId);
 
-    final bool labCompleted = _toBool(tutor['lab_completed']);
+    final bool labCompleted = _toBool(
+      tutor['lab_completed'],
+    );
 
-    final List<dynamic> slots = _getAvailableSlots(tutor);
+    final slots = _getAvailableSlots(tutor);
 
-    final List<dynamic> previousTeachers =
-        tutor['previous_teachers'] is List ? tutor['previous_teachers'] : [];
+    final previousTeachers =
+        tutor['previous_teachers'] is List
+            ? tutor['previous_teachers'] as List
+            : [];
 
-    final List<dynamic> programmingLanguages =
+    final programmingLanguages =
         tutor['programming_languages'] is List
-            ? tutor['programming_languages']
+            ? tutor['programming_languages'] as List
             : [];
 
     return Container(
-      margin: const EdgeInsets.only(bottom: 15),
+      margin: const EdgeInsets.only(bottom: 16),
       padding: const EdgeInsets.all(15),
       decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(17),
+        color: cardColor,
+        borderRadius: BorderRadius.circular(18),
         border: Border.all(
-          color: selected ? primaryColor : Colors.grey.shade200,
-          width: selected ? 1.5 : 1,
+          color: selected
+              ? primaryColor
+              : Colors.grey.shade200,
+          width: selected ? 1.6 : 1,
         ),
         boxShadow: [
           BoxShadow(
             color: Colors.black.withOpacity(0.035),
-            blurRadius: 10,
-            offset: const Offset(0, 3),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
           ),
         ],
       ),
@@ -1976,31 +2531,40 @@ class _StudentFindTutorNonVisitingState
               Checkbox(
                 value: selected,
                 activeColor: primaryColor,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(5),
+                ),
                 onChanged: tutorId == null || isSubmitting
                     ? null
-                    : (_) {
-                        _toggleTutorSelection(tutorId);
-                      },
+                    : (_) => _toggleTutorSelection(tutorId),
               ),
+
               Container(
-                width: 49,
                 height: 49,
+                width: 49,
                 decoration: BoxDecoration(
-                  color: const Color(0xffE8F5F2),
-                  borderRadius: BorderRadius.circular(13),
+                  gradient: const LinearGradient(
+                    colors: [
+                      Color(0xffE2F3EE),
+                      Color(0xffF0F8F5),
+                    ],
+                  ),
+                  borderRadius: BorderRadius.circular(14),
                 ),
                 child: Center(
                   child: Text(
                     _getInitials(name),
                     style: const TextStyle(
                       color: primaryColor,
-                      fontWeight: FontWeight.bold,
                       fontSize: 17,
+                      fontWeight: FontWeight.bold,
                     ),
                   ),
                 ),
               ),
+
               const SizedBox(width: 11),
+
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -2010,24 +2574,35 @@ class _StudentFindTutorNonVisitingState
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
+                        fontSize: 15,
                         fontWeight: FontWeight.bold,
-                        fontSize: 16,
+                        color: textColor,
                       ),
                     ),
+
                     const SizedBox(height: 5),
+
                     Row(
                       children: [
                         const Icon(
-                          Icons.star,
+                          Icons.star_rounded,
                           color: Colors.amber,
-                          size: 16,
+                          size: 17,
                         ),
-                        const SizedBox(width: 4),
+                        const SizedBox(width: 3),
                         Text(
-                          '${rating.toStringAsFixed(1)} ($reviews reviews)',
+                          rating.toStringAsFixed(1),
                           style: const TextStyle(
                             fontSize: 11,
-                            fontWeight: FontWeight.w600,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          '($reviews reviews)',
+                          style: const TextStyle(
+                            fontSize: 10,
+                            color: secondaryTextColor,
                           ),
                         ),
                       ],
@@ -2038,34 +2613,36 @@ class _StudentFindTutorNonVisitingState
             ],
           ),
 
+          // QUEUE STATUS
           if (selected)
             Container(
-              margin: const EdgeInsets.only(top: 8),
+              margin: const EdgeInsets.only(top: 11),
               padding: const EdgeInsets.symmetric(
-                horizontal: 10,
-                vertical: 6,
+                horizontal: 11,
+                vertical: 8,
               ),
               decoration: BoxDecoration(
                 color: const Color(0xffE8F5F2),
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: BorderRadius.circular(9),
               ),
               child: Row(
-                mainAxisSize: MainAxisSize.min,
                 children: [
                   const Icon(
                     Icons.check_circle,
-                    size: 14,
                     color: primaryColor,
+                    size: 16,
                   ),
-                  const SizedBox(width: 5),
-                  Text(
-                    queueNumber == 1
-                        ? 'Selected • Request order #1 (contacted first)'
-                        : 'Selected • Request order #$queueNumber',
-                    style: const TextStyle(
-                      color: darkPrimaryColor,
-                      fontWeight: FontWeight.w600,
-                      fontSize: 11,
+                  const SizedBox(width: 7),
+                  Expanded(
+                    child: Text(
+                      queueNumber == 1
+                          ? 'Priority #1 • Receives request first'
+                          : 'Request queue position #$queueNumber',
+                      style: const TextStyle(
+                        color: darkPrimaryColor,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
                 ],
@@ -2082,54 +2659,75 @@ class _StudentFindTutorNonVisitingState
             const Color(0xff2457A6),
           ),
 
-          const SizedBox(height: 12),
-
-          // BASIC INFORMATION
-          _buildInfoRow(Icons.school_outlined, qualification),
-          const SizedBox(height: 7),
-          _buildInfoRow(Icons.work_outline, experience),
-          const SizedBox(height: 7),
-          _buildInfoRow(Icons.location_on_outlined, location),
-
           const SizedBox(height: 13),
 
-          // COURSE INFORMATION
-          const Text(
-            'Course Information',
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.bold,
-            ),
+          // BASIC INFORMATION
+          _buildInfoRow(
+            Icons.school_outlined,
+            qualification,
           ),
 
-          const SizedBox(height: 9),
+          const SizedBox(height: 8),
+
+          _buildInfoRow(
+            Icons.work_outline,
+            experience,
+          ),
+
+          const SizedBox(height: 8),
+
+          _buildInfoRow(
+            Icons.location_on_outlined,
+            location,
+          ),
+
+          const SizedBox(height: 16),
+
+          // COURSE INFORMATION
+          _buildSectionTitle(
+            Icons.menu_book_outlined,
+            'Course Information',
+          ),
+
+          const SizedBox(height: 10),
 
           Wrap(
             spacing: 7,
             runSpacing: 7,
             children: [
-              _buildInfoChip(Icons.account_balance_outlined, institute),
-              _buildInfoChip(Icons.menu_book_outlined, 'Grade: $grade'),
-              _buildInfoChip(Icons.payments_outlined, 'Rs. $fee/hr'),
+              _buildInfoChip(
+                Icons.account_balance_outlined,
+                institute,
+              ),
+              _buildInfoChip(
+                Icons.grade_outlined,
+                'Grade: $grade',
+              ),
+              _buildInfoChip(
+                Icons.payments_outlined,
+                'Rs. $fee/hr',
+              ),
             ],
           ),
 
-          const SizedBox(height: 14),
+          const SizedBox(height: 17),
 
-          // LAB STATUS
+          // LAB INFORMATION
           _buildSectionTitle(
             Icons.science_outlined,
             'Lab Information',
           ),
 
-          const SizedBox(height: 8),
+          const SizedBox(height: 9),
 
           _buildStatusBox(
-            labCompleted ? 'Lab completed' : 'Lab not marked as completed',
+            labCompleted
+                ? 'Lab completed'
+                : 'Lab not marked as completed',
             labCompleted,
           ),
 
-          const SizedBox(height: 14),
+          const SizedBox(height: 17),
 
           // PREVIOUS TEACHERS
           _buildSectionTitle(
@@ -2137,10 +2735,12 @@ class _StudentFindTutorNonVisitingState
             'Previous Teachers',
           ),
 
-          const SizedBox(height: 8),
+          const SizedBox(height: 9),
 
           if (previousTeachers.isEmpty)
-            _buildNoData('No previous teacher information added.')
+            _buildNoData(
+              'No previous teacher information added.',
+            )
           else
             ...previousTeachers.map((teacher) {
               if (teacher is! Map) {
@@ -2150,7 +2750,7 @@ class _StudentFindTutorNonVisitingState
               return _buildPreviousTeacher(teacher);
             }),
 
-          const SizedBox(height: 14),
+          const SizedBox(height: 17),
 
           // PROGRAMMING LANGUAGES
           _buildSectionTitle(
@@ -2158,11 +2758,11 @@ class _StudentFindTutorNonVisitingState
             'Programming Languages',
           ),
 
-          const SizedBox(height: 8),
+          const SizedBox(height: 9),
 
           if (programmingLanguages.isEmpty)
             _buildNoData(
-              'No programming language information added for this course.',
+              'No programming language information added.',
             )
           else
             Wrap(
@@ -2173,14 +2773,19 @@ class _StudentFindTutorNonVisitingState
                   return const SizedBox.shrink();
                 }
 
-                final String languageName =
-                    _value(language['language_name'], 'Language');
+                final languageName = _value(
+                  language['language_name'],
+                  'Language',
+                );
 
-                return _buildInfoChip(Icons.code, languageName);
+                return _buildInfoChip(
+                  Icons.code,
+                  languageName,
+                );
               }).toList(),
             ),
 
-          const SizedBox(height: 15),
+          const SizedBox(height: 17),
 
           // AVAILABLE SLOTS
           _buildSectionTitle(
@@ -2188,7 +2793,7 @@ class _StudentFindTutorNonVisitingState
             'Available LT Time Slots',
           ),
 
-          const SizedBox(height: 9),
+          const SizedBox(height: 10),
 
           if (slots.isEmpty)
             _buildNoData('No available slots.')
@@ -2209,26 +2814,37 @@ class _StudentFindTutorNonVisitingState
   }
 
   // ============================================================
-  // PREVIOUS TEACHER CARD
+  // PREVIOUS TEACHER
   // ============================================================
 
   Widget _buildPreviousTeacher(Map teacher) {
-    final String teacherName = _value(teacher['teacher_name'], 'Teacher');
+    final teacherName = _value(
+      teacher['teacher_name'],
+      'Teacher',
+    );
 
-    final String teacherInstitute =
-        _value(teacher['institute'], 'Institute not specified');
+    final institute = _value(
+      teacher['institute'],
+      'Institute not specified',
+    );
 
-    final String studyYear = _value(teacher['study_year'], '');
+    final year = _value(
+      teacher['study_year'],
+      '',
+    );
 
-    final String description = _value(teacher['description'], '');
+    final description = _value(
+      teacher['description'],
+      '',
+    );
 
     return Container(
       width: double.infinity,
       margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.all(10),
+      padding: const EdgeInsets.all(11),
       decoration: BoxDecoration(
-        color: Colors.grey.shade50,
-        borderRadius: BorderRadius.circular(10),
+        color: const Color(0xffF8FAFB),
+        borderRadius: BorderRadius.circular(11),
         border: Border.all(
           color: Colors.grey.shade200,
         ),
@@ -2240,34 +2856,36 @@ class _StudentFindTutorNonVisitingState
             teacherName,
             style: const TextStyle(
               fontWeight: FontWeight.bold,
-              fontSize: 13,
+              fontSize: 12,
+              color: textColor,
             ),
           ),
           const SizedBox(height: 4),
           Text(
-            teacherInstitute,
-            style: TextStyle(
-              color: Colors.grey.shade700,
-              fontSize: 12,
+            institute,
+            style: const TextStyle(
+              color: secondaryTextColor,
+              fontSize: 11,
             ),
           ),
-          if (studyYear.isNotEmpty) ...[
-            const SizedBox(height: 3),
+          if (year.isNotEmpty) ...[
+            const SizedBox(height: 4),
             Text(
-              'Study year: $studyYear',
+              'Study year: $year',
               style: const TextStyle(
-                color: Colors.grey,
-                fontSize: 11,
+                color: secondaryTextColor,
+                fontSize: 10,
               ),
             ),
           ],
           if (description.isNotEmpty) ...[
-            const SizedBox(height: 5),
+            const SizedBox(height: 6),
             Text(
               description,
               style: const TextStyle(
-                fontSize: 12,
-                height: 1.3,
+                fontSize: 11,
+                height: 1.4,
+                color: textColor,
               ),
             ),
           ],
@@ -2284,8 +2902,8 @@ class _StudentFindTutorNonVisitingState
     required int? tutorId,
     required dynamic slot,
   }) {
-    final String day = _value(slot['day']);
-    final String time = _value(slot['time']);
+    final day = _value(slot['day']);
+    final time = _value(slot['time']);
 
     final bool isSelected = selectedDay != null &&
         selectedTime != null &&
@@ -2296,25 +2914,39 @@ class _StudentFindTutorNonVisitingState
           time,
         );
 
-    final String roomName = _value(slot['lt_room_name'], 'LT Room');
+    final roomName = _value(
+      slot['lt_room_name'],
+      'LT Room',
+    );
 
-    final int capacity = _toInt(slot['lt_room_capacity']);
+    final capacity = _toInt(
+      slot['lt_room_capacity'],
+    );
 
-    final int booked = _toInt(slot['lt_booked_count']);
+    final booked = _toInt(
+      slot['lt_booked_count'],
+    );
 
-    final int remaining = _toInt(slot['lt_remaining_capacity']);
+    final remaining = _toInt(
+      slot['lt_remaining_capacity'],
+    );
 
     final bool canSelect =
-        selectedTutorIds.isNotEmpty && _isSlotAvailableForAll(day, time);
+        selectedTutorIds.isNotEmpty &&
+            _isSlotAvailableForAll(day, time);
 
     return Container(
-      margin: const EdgeInsets.only(bottom: 9),
-      padding: const EdgeInsets.all(10),
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(11),
       decoration: BoxDecoration(
-        color: isSelected ? const Color(0xffE4F4EF) : Colors.grey.shade50,
-        borderRadius: BorderRadius.circular(11),
+        color: isSelected
+            ? const Color(0xffE8F5F2)
+            : const Color(0xffF8FAFB),
+        borderRadius: BorderRadius.circular(12),
         border: Border.all(
-          color: isSelected ? primaryColor : Colors.grey.shade200,
+          color: isSelected
+              ? primaryColor
+              : Colors.grey.shade200,
         ),
       ),
       child: Column(
@@ -2327,31 +2959,91 @@ class _StudentFindTutorNonVisitingState
                 color: primaryColor,
               ),
               const SizedBox(width: 7),
+
               Expanded(
                 child: Text(
                   day,
                   style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold,
                   ),
                 ),
               ),
+
               const Icon(
                 Icons.access_time,
                 size: 15,
                 color: primaryColor,
               ),
+
               const SizedBox(width: 6),
+
               Expanded(
                 child: Text(
                   time,
                   style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold,
                   ),
                 ),
               ),
-              const SizedBox(width: 5),
+            ],
+          ),
+
+          const SizedBox(height: 11),
+
+          Row(
+            children: [
+              Expanded(
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.meeting_room_outlined,
+                      size: 16,
+                      color: Colors.blue.shade700,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        roomName,
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: Colors.blue.shade800,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
+              Text(
+                '$remaining/$capacity left',
+                style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.bold,
+                  color: remaining > 0
+                      ? darkPrimaryColor
+                      : Colors.red,
+                ),
+              ),
+            ],
+          ),
+
+          const SizedBox(height: 8),
+
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Booked: $booked  •  Remaining: $remaining',
+                  style: const TextStyle(
+                    fontSize: 10,
+                    color: secondaryTextColor,
+                  ),
+                ),
+              ),
+
               SizedBox(
                 height: 34,
                 child: ElevatedButton(
@@ -2364,79 +3056,32 @@ class _StudentFindTutorNonVisitingState
                           );
                         },
                   style: ElevatedButton.styleFrom(
-                    backgroundColor:
-                        isSelected ? darkPrimaryColor : primaryColor,
+                    backgroundColor: primaryColor,
                     disabledBackgroundColor: Colors.grey.shade300,
                     foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
                     elevation: 0,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                    ),
                     shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(8),
+                      borderRadius: BorderRadius.circular(9),
                     ),
                   ),
                   child: Text(
                     isSelected ? 'Selected' : 'Select',
-                    style: const TextStyle(fontSize: 11),
+                    style: const TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.bold,
+                    ),
                   ),
                 ),
               ),
             ],
           ),
 
-          const SizedBox(height: 9),
-
-          Container(
-            padding: const EdgeInsets.all(8),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Row(
-              children: [
-                Icon(
-                  Icons.meeting_room_outlined,
-                  size: 16,
-                  color: Colors.blue.shade700,
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    roomName,
-                    style: TextStyle(
-                      color: Colors.blue.shade800,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-                Text(
-                  '$remaining/$capacity left',
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.bold,
-                    color: remaining > 0 ? darkPrimaryColor : Colors.red,
-                  ),
-                ),
-              ],
-            ),
-          ),
-
-          const SizedBox(height: 5),
-
-          Align(
-            alignment: Alignment.centerLeft,
-            child: Text(
-              'Booked: $booked  •  Remaining: $remaining',
-              style: const TextStyle(
-                fontSize: 10,
-                color: Colors.grey,
-              ),
-            ),
-          ),
-
           if (selectedTutorIds.isNotEmpty && !canSelect)
             const Padding(
-              padding: EdgeInsets.only(top: 5),
+              padding: EdgeInsets.only(top: 8),
               child: Align(
                 alignment: Alignment.centerLeft,
                 child: Text(
@@ -2468,12 +3113,13 @@ class _StudentFindTutorNonVisitingState
           size: 17,
           color: primaryColor,
         ),
-        const SizedBox(width: 7),
+        const SizedBox(width: 8),
         Text(
           title,
           style: const TextStyle(
             fontSize: 13,
             fontWeight: FontWeight.bold,
+            color: textColor,
           ),
         ),
       ],
@@ -2490,15 +3136,15 @@ class _StudentFindTutorNonVisitingState
         Icon(
           icon,
           size: 16,
-          color: Colors.grey.shade600,
+          color: secondaryTextColor,
         ),
-        const SizedBox(width: 8),
+        const SizedBox(width: 9),
         Expanded(
           child: Text(
             value,
-            style: TextStyle(
-              fontSize: 12,
-              color: Colors.grey.shade700,
+            style: const TextStyle(
+              fontSize: 11,
+              color: secondaryTextColor,
             ),
           ),
         ),
@@ -2515,11 +3161,11 @@ class _StudentFindTutorNonVisitingState
     return Container(
       padding: const EdgeInsets.symmetric(
         horizontal: 10,
-        vertical: 6,
+        vertical: 7,
       ),
       decoration: BoxDecoration(
         color: background,
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(9),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -2529,7 +3175,7 @@ class _StudentFindTutorNonVisitingState
             size: 14,
             color: foreground,
           ),
-          const SizedBox(width: 5),
+          const SizedBox(width: 6),
           Text(
             label,
             style: TextStyle(
@@ -2550,11 +3196,11 @@ class _StudentFindTutorNonVisitingState
     return Container(
       padding: const EdgeInsets.symmetric(
         horizontal: 9,
-        vertical: 7,
+        vertical: 8,
       ),
       decoration: BoxDecoration(
-        color: const Color(0xffF1F4F4),
-        borderRadius: BorderRadius.circular(8),
+        color: const Color(0xffF1F5F5),
+        borderRadius: BorderRadius.circular(9),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -2570,7 +3216,7 @@ class _StudentFindTutorNonVisitingState
             style: const TextStyle(
               fontSize: 10,
               fontWeight: FontWeight.w600,
-              color: Colors.black87,
+              color: textColor,
             ),
           ),
         ],
@@ -2582,31 +3228,36 @@ class _StudentFindTutorNonVisitingState
     String label,
     bool completed,
   ) {
-    final Color color = completed ? darkPrimaryColor : Colors.orange.shade800;
+    final Color color = completed
+        ? darkPrimaryColor
+        : Colors.orange.shade800;
 
-    final Color background =
-        completed ? Colors.green.shade50 : Colors.orange.shade50;
+    final Color background = completed
+        ? Colors.green.shade50
+        : Colors.orange.shade50;
 
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
         color: background,
-        borderRadius: BorderRadius.circular(9),
+        borderRadius: BorderRadius.circular(10),
       ),
       child: Row(
         children: [
           Icon(
-            completed ? Icons.check_circle_outline : Icons.info_outline,
+            completed
+                ? Icons.check_circle_outline
+                : Icons.info_outline,
             color: color,
             size: 17,
           ),
-          const SizedBox(width: 8),
+          const SizedBox(width: 9),
           Expanded(
             child: Text(
               label,
               style: TextStyle(
-                fontSize: 12,
+                fontSize: 11,
                 fontWeight: FontWeight.w600,
                 color: color,
               ),
@@ -2620,16 +3271,16 @@ class _StudentFindTutorNonVisitingState
   Widget _buildNoData(String message) {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(10),
+      padding: const EdgeInsets.all(11),
       decoration: BoxDecoration(
-        color: Colors.grey.shade50,
-        borderRadius: BorderRadius.circular(9),
+        color: const Color(0xffF8FAFB),
+        borderRadius: BorderRadius.circular(10),
       ),
       child: Text(
         message,
         style: const TextStyle(
           fontSize: 11,
-          color: Colors.grey,
+          color: secondaryTextColor,
         ),
       ),
     );
@@ -2640,18 +3291,25 @@ class _StudentFindTutorNonVisitingState
   // ============================================================
 
   Widget _buildBottomBookingBar() {
-    final bool hasSlot = selectedDay != null && selectedTime != null;
+    final bool hasSlot =
+        selectedDay != null && selectedTime != null;
 
     return SafeArea(
+      top: false,
       child: Container(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+        padding: const EdgeInsets.fromLTRB(
+          16,
+          13,
+          16,
+          13,
+        ),
         decoration: BoxDecoration(
           color: Colors.white,
           boxShadow: [
             BoxShadow(
               color: Colors.black.withOpacity(0.07),
-              blurRadius: 12,
-              offset: const Offset(0, -3),
+              blurRadius: 15,
+              offset: const Offset(0, -4),
             ),
           ],
         ),
@@ -2660,73 +3318,101 @@ class _StudentFindTutorNonVisitingState
           children: [
             Row(
               children: [
-                Expanded(
-                  child: Text(
-                    '${selectedTutorIds.length} tutor(s) selected',
-                    style: const TextStyle(
-                      fontWeight: FontWeight.bold,
-                      fontSize: 13,
-                    ),
+                Container(
+                  height: 37,
+                  width: 37,
+                  decoration: BoxDecoration(
+                    color: const Color(0xffE8F5F2),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: const Icon(
+                    Icons.people_outline,
+                    color: primaryColor,
+                    size: 20,
                   ),
                 ),
+
+                const SizedBox(width: 10),
+
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '${selectedTutorIds.length} Tutor(s) Selected',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 12,
+                          color: textColor,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      const Text(
+                        'Selection order determines request priority',
+                        style: TextStyle(
+                          color: secondaryTextColor,
+                          fontSize: 10,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+
                 TextButton(
-                  onPressed: isSubmitting ? null : _clearSelection,
+                  onPressed: isSubmitting
+                      ? null
+                      : _clearSelection,
                   child: const Text(
-                    'Clear selection',
+                    'Clear',
                     style: TextStyle(
                       color: Colors.red,
-                      fontSize: 12,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
                     ),
                   ),
                 ),
               ],
             ),
 
-            if (selectedTutorIds.length > 1)
-              const Padding(
-                padding: EdgeInsets.only(bottom: 8),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    'Tutors are contacted one by one in the order you selected them.',
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: Colors.grey,
-                    ),
-                  ),
-                ),
-              ),
+            if (hasSlot) ...[
+              const SizedBox(height: 11),
 
-            if (hasSlot)
               Container(
                 width: double.infinity,
-                margin: const EdgeInsets.only(bottom: 10),
-                padding: const EdgeInsets.all(9),
+                padding: const EdgeInsets.all(11),
                 decoration: BoxDecoration(
                   color: const Color(0xffE8F5F2),
-                  borderRadius: BorderRadius.circular(9),
+                  borderRadius: BorderRadius.circular(10),
                 ),
                 child: Row(
                   children: [
                     const Icon(
                       Icons.event_available,
-                      size: 17,
+                      size: 18,
                       color: primaryColor,
                     ),
-                    const SizedBox(width: 8),
+                    const SizedBox(width: 9),
                     Expanded(
                       child: Text(
-                        '$selectedDay • $selectedTime',
+                        '$selectedDay  •  $selectedTime',
                         style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
                           color: darkPrimaryColor,
                         ),
                       ),
                     ),
+                    const Icon(
+                      Icons.check_circle,
+                      color: primaryColor,
+                      size: 17,
+                    ),
                   ],
                 ),
               ),
+            ],
+
+            const SizedBox(height: 11),
 
             SizedBox(
               width: double.infinity,
@@ -2737,22 +3423,20 @@ class _StudentFindTutorNonVisitingState
                     : hasSlot
                         ? _showBookingDialog
                         : null,
-                icon: isSubmitting
-                    ? const SizedBox(
-                        height: 18,
-                        width: 18,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: Colors.white,
-                        ),
-                      )
-                    : const Icon(Icons.send_outlined),
+                icon: const Icon(
+                  Icons.send_outlined,
+                  size: 19,
+                ),
                 label: Text(
                   isSubmitting
                       ? 'Sending Request...'
                       : hasSlot
                           ? 'Continue & Send Request'
                           : 'Select a Common Day & Time',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 12,
+                  ),
                 ),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: primaryColor,
@@ -2760,7 +3444,7 @@ class _StudentFindTutorNonVisitingState
                   foregroundColor: Colors.white,
                   elevation: 0,
                   shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
+                    borderRadius: BorderRadius.circular(13),
                   ),
                 ),
               ),
