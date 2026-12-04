@@ -12,6 +12,13 @@ public partial class StudentCourse
     public string? Grade { get; set; }
 
     public int? PreferredLanguageId { get; set; }
+    public string? SelectedPlanType { get; set; }
+
+    public int? SelectedDurationWeeks { get; set; }
+
+    public int? SelectedClassesPerWeek { get; set; }
+
+    public int? SelectedTotalClasses { get; set; }
 
     public virtual Course Course { get; set; } = null!;
 
