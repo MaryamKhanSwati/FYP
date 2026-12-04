@@ -13,7 +13,6 @@ const Color secondaryColor = Color(0xFF0D6B61);
 const Color backgroundColor = Color(0xFFF5F7FA);
 const Color textColor = Color(0xFF263238);
 const Color orangeColor = Color(0xFFEF8C35);
-const Color greenColor = Color(0xFF21966F);
 const Color redColor = Color(0xFFE45D5D);
 
 // ============================================================
@@ -60,9 +59,20 @@ class _StudentTodayClassesState extends State<StudentTodayClasses> {
           utf8.decode(response.bodyBytes),
         );
 
-        final List list = decoded["data"] ?? [];
+        List<dynamic> list = [];
+
+        if (decoded is Map) {
+          final data = decoded["data"];
+
+          if (data is List) {
+            list = data;
+          }
+        } else if (decoded is List) {
+          list = decoded;
+        }
 
         final result = list
+            .where((e) => e is Map)
             .map(
               (e) => TodayClass.fromJson(
                 Map<String, dynamic>.from(e),
@@ -97,38 +107,39 @@ class _StudentTodayClassesState extends State<StudentTodayClasses> {
   }
 
   // ==========================================================
-  // FETCH AVAILABLE SLOTS
+  // FETCH AVAILABLE RE-SCHEDULE SLOTS
   //
   // GET:
-  // /api/Student/available-slots/{requestId}/{requestType}
-  //
-  // requestType:
-  // Reschedule / Preschedule
+  // /api/Student/available-slots/{requestId}/Reschedule
   // ==========================================================
 
   Future<List<AvailableSlot>> fetchAvailableSlots({
     required int requestId,
-    required String requestType,
   }) async {
     final response = await ApiClient.get(
-      "/api/Student/available-slots/$requestId/$requestType",
+      "/api/Student/available-slots/$requestId/Reschedule",
     );
 
-    final decoded = jsonDecode(
+    final decoded = _decodeResponse(
       utf8.decode(response.bodyBytes),
     );
 
     if (response.statusCode != 200) {
       throw Exception(
-        decoded["message"] ??
+        decoded["message"]?.toString() ??
             ApiClient.messageFromBody(response.body) ??
             "Unable to load available slots.",
       );
     }
 
-    final List list = decoded["availableSlots"] ?? [];
+    final dynamic rawSlots = decoded["availableSlots"];
 
-    return list
+    if (rawSlots is! List) {
+      return [];
+    }
+
+    return rawSlots
+        .where((e) => e is Map)
         .map(
           (e) => AvailableSlot.fromJson(
             Map<String, dynamic>.from(e),
@@ -142,37 +153,9 @@ class _StudentTodayClassesState extends State<StudentTodayClasses> {
   // ==========================================================
 
   Future<void> openRescheduleDialog(TodayClass item) async {
-    await _openSlotSelection(
-      item: item,
-      requestType: "Reschedule",
-    );
-  }
-
-  // ==========================================================
-  // OPEN PRE-SCHEDULE SLOT SELECTION
-  // ==========================================================
-
-  Future<void> openPreScheduleDialog(TodayClass item) async {
-    await _openSlotSelection(
-      item: item,
-      requestType: "Preschedule",
-    );
-  }
-
-  // ==========================================================
-  // COMMON SLOT SELECTION UI
-  // ==========================================================
-
-  Future<void> _openSlotSelection({
-    required TodayClass item,
-    required String requestType,
-  }) async {
-    final bool isReschedule = requestType == "Reschedule";
-
     final Future<List<AvailableSlot>> slotsFuture =
         fetchAvailableSlots(
       requestId: item.requestId,
-      requestType: requestType,
     );
 
     AvailableSlot? selectedSlot;
@@ -202,13 +185,14 @@ class _StudentTodayClassesState extends State<StudentTodayClasses> {
 
                   Container(
                     padding: const EdgeInsets.fromLTRB(
-                      20, 15, 20, 20,
+                      20,
+                      15,
+                      20,
+                      20,
                     ),
-                    decoration: BoxDecoration(
-                      color: isReschedule
-                          ? const Color(0xFFFFF5EA)
-                          : const Color(0xFFEAF8F1),
-                      borderRadius: const BorderRadius.vertical(
+                    decoration: const BoxDecoration(
+                      color: Color(0xFFFFF5EA),
+                      borderRadius: BorderRadius.vertical(
                         top: Radius.circular(25),
                       ),
                     ),
@@ -232,18 +216,12 @@ class _StudentTodayClassesState extends State<StudentTodayClasses> {
                               height: 48,
                               width: 48,
                               decoration: BoxDecoration(
-                                color: isReschedule
-                                    ? orangeColor.withOpacity(0.15)
-                                    : greenColor.withOpacity(0.15),
+                                color: orangeColor.withOpacity(0.15),
                                 borderRadius: BorderRadius.circular(14),
                               ),
-                              child: Icon(
-                                isReschedule
-                                    ? Icons.event_repeat
-                                    : Icons.event_available,
-                                color: isReschedule
-                                    ? orangeColor
-                                    : greenColor,
+                              child: const Icon(
+                                Icons.event_repeat,
+                                color: orangeColor,
                                 size: 26,
                               ),
                             ),
@@ -255,11 +233,9 @@ class _StudentTodayClassesState extends State<StudentTodayClasses> {
                                 crossAxisAlignment:
                                     CrossAxisAlignment.start,
                                 children: [
-                                  Text(
-                                    isReschedule
-                                        ? "Re-Schedule Class"
-                                        : "Pre-Schedule Class",
-                                    style: const TextStyle(
+                                  const Text(
+                                    "Re-Schedule Class",
+                                    style: TextStyle(
                                       fontSize: 19,
                                       fontWeight: FontWeight.bold,
                                       color: textColor,
@@ -267,9 +243,7 @@ class _StudentTodayClassesState extends State<StudentTodayClasses> {
                                   ),
                                   const SizedBox(height: 4),
                                   Text(
-                                    isReschedule
-                                        ? "Choose a future available class slot."
-                                        : "Choose an earlier available class slot.",
+                                    "Choose a future available class slot.",
                                     style: TextStyle(
                                       fontSize: 12,
                                       color: Colors.grey.shade700,
@@ -392,10 +366,7 @@ class _StudentTodayClassesState extends State<StudentTodayClasses> {
                                   ElevatedButton.icon(
                                     onPressed: () {
                                       Navigator.pop(sheetContext);
-                                      _openSlotSelection(
-                                        item: item,
-                                        requestType: requestType,
-                                      );
+                                      openRescheduleDialog(item);
                                     },
                                     icon: const Icon(Icons.refresh),
                                     label: const Text("Try Again"),
@@ -435,9 +406,7 @@ class _StudentTodayClassesState extends State<StudentTodayClasses> {
                                   ),
                                   const SizedBox(height: 8),
                                   Text(
-                                    isReschedule
-                                        ? "No future common slots are available for this class."
-                                        : "No earlier common slots are available for this class.",
+                                    "No future common slots are available for this class.",
                                     textAlign: TextAlign.center,
                                     style: TextStyle(
                                       color: Colors.grey.shade600,
@@ -456,7 +425,10 @@ class _StudentTodayClassesState extends State<StudentTodayClasses> {
 
                             Padding(
                               padding: const EdgeInsets.fromLTRB(
-                                20, 18, 20, 8,
+                                20,
+                                18,
+                                20,
+                                8,
                               ),
                               child: Row(
                                 children: [
@@ -510,7 +482,10 @@ class _StudentTodayClassesState extends State<StudentTodayClasses> {
                             Expanded(
                               child: ListView.builder(
                                 padding: const EdgeInsets.fromLTRB(
-                                  16, 0, 16, 15,
+                                  16,
+                                  0,
+                                  16,
+                                  15,
                                 ),
                                 itemCount: slots.length,
                                 itemBuilder: (context, index) {
@@ -617,8 +592,7 @@ class _StudentTodayClassesState extends State<StudentTodayClasses> {
                                           Icon(
                                             isSelected
                                                 ? Icons.check_circle
-                                                : Icons
-                                                    .radio_button_unchecked,
+                                                : Icons.radio_button_unchecked,
                                             color: isSelected
                                                 ? primaryColor
                                                 : Colors.grey.shade400,
@@ -686,8 +660,7 @@ class _StudentTodayClassesState extends State<StudentTodayClasses> {
                         Expanded(
                           flex: 2,
                           child: ElevatedButton(
-                            onPressed: selectedSlot == null ||
-                                    submitting
+                            onPressed: selectedSlot == null || submitting
                                 ? null
                                 : () async {
                                     setSheetState(() {
@@ -695,10 +668,9 @@ class _StudentTodayClassesState extends State<StudentTodayClasses> {
                                     });
 
                                     try {
-                                      await _submitScheduleRequest(
+                                      await _submitRescheduleRequest(
                                         parentRequestId: item.requestId,
                                         slot: selectedSlot!,
-                                        requestType: requestType,
                                       );
 
                                       if (!context.mounted) return;
@@ -722,9 +694,7 @@ class _StudentTodayClassesState extends State<StudentTodayClasses> {
                                     }
                                   },
                             style: ElevatedButton.styleFrom(
-                              backgroundColor: isReschedule
-                                  ? orangeColor
-                                  : greenColor,
+                              backgroundColor: orangeColor,
                               foregroundColor: Colors.white,
                               disabledBackgroundColor:
                                   Colors.grey.shade300,
@@ -745,11 +715,9 @@ class _StudentTodayClassesState extends State<StudentTodayClasses> {
                                       strokeWidth: 2,
                                     ),
                                   )
-                                : Text(
-                                    isReschedule
-                                        ? "Confirm Re-Schedule"
-                                        : "Confirm Pre-Schedule",
-                                    style: const TextStyle(
+                                : const Text(
+                                    "Confirm Re-Schedule",
+                                    style: TextStyle(
                                       fontWeight: FontWeight.bold,
                                       fontSize: 12,
                                     ),
@@ -769,9 +737,7 @@ class _StudentTodayClassesState extends State<StudentTodayClasses> {
 
     if (result == true && mounted) {
       _showMessage(
-        isReschedule
-            ? "Re-schedule request sent successfully!"
-            : "Pre-schedule request sent successfully!",
+        "Re-schedule request sent successfully!",
       );
 
       await fetchTodayClasses();
@@ -779,27 +745,16 @@ class _StudentTodayClassesState extends State<StudentTodayClasses> {
   }
 
   // ==========================================================
-  // SUBMIT SELECTED SLOT
+  // SUBMIT RE-SCHEDULE REQUEST
   //
   // POST:
   // /api/Student/create-reschedule
-  //
-  // OR
-  //
-  // /api/Student/create-preschedule
   // ==========================================================
 
-  Future<void> _submitScheduleRequest({
+  Future<void> _submitRescheduleRequest({
     required int parentRequestId,
     required AvailableSlot slot,
-    required String requestType,
   }) async {
-    final bool isReschedule = requestType == "Reschedule";
-
-    final String endpoint = isReschedule
-        ? "/api/Student/create-reschedule"
-        : "/api/Student/create-preschedule";
-
     // Backend expects:
     // ParentRequestId
     // NewClassDate
@@ -814,17 +769,19 @@ class _StudentTodayClassesState extends State<StudentTodayClasses> {
     };
 
     final response = await ApiClient.post(
-      endpoint,
+      "/api/Student/create-reschedule",
       body,
     );
 
-    final decoded = _decodeResponse(response.body);
+    final decoded = _decodeResponse(
+      utf8.decode(response.bodyBytes),
+    );
 
     if (response.statusCode != 200) {
       throw Exception(
-        decoded["message"] ??
+        decoded["message"]?.toString() ??
             ApiClient.messageFromBody(response.body) ??
-            "Unable to submit schedule request.",
+            "Unable to submit re-schedule request.",
       );
     }
   }
@@ -839,6 +796,10 @@ class _StudentTodayClassesState extends State<StudentTodayClasses> {
 
       if (decoded is Map<String, dynamic>) {
         return decoded;
+      }
+
+      if (decoded is Map) {
+        return Map<String, dynamic>.from(decoded);
       }
 
       if (decoded is String) {
@@ -866,7 +827,7 @@ class _StudentTodayClassesState extends State<StudentTodayClasses> {
       ..showSnackBar(
         SnackBar(
           content: Text(message),
-          backgroundColor: isError ? redColor : greenColor,
+          backgroundColor: isError ? redColor : primaryColor,
           behavior: SnackBarBehavior.floating,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(10),
@@ -876,22 +837,8 @@ class _StudentTodayClassesState extends State<StudentTodayClasses> {
   }
 
   // ==========================================================
-  // FORMAT DATE
+  // FORMAT CLASS DATE
   // ==========================================================
-
-  String _dayName(int weekday) {
-    const days = [
-      "Monday",
-      "Tuesday",
-      "Wednesday",
-      "Thursday",
-      "Friday",
-      "Saturday",
-      "Sunday",
-    ];
-
-    return days[weekday - 1];
-  }
 
   String _formatClassDate(String value) {
     if (value.isEmpty) return "Date not available";
@@ -1005,68 +952,35 @@ class _StudentTodayClassesState extends State<StudentTodayClasses> {
 
             const SizedBox(height: 15),
 
-            // SCHEDULE BUTTONS
+            // ONLY RE-SCHEDULE BUTTON
 
-            Row(
-              children: [
-                Expanded(
-                  child: ElevatedButton.icon(
-                    onPressed: () => openRescheduleDialog(item),
-                    icon: const Icon(
-                      Icons.event_repeat,
-                      size: 17,
-                    ),
-                    label: const Text(
-                      "Re-Schedule",
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: orangeColor,
-                      foregroundColor: Colors.white,
-                      elevation: 0,
-                      padding: const EdgeInsets.symmetric(
-                        vertical: 13,
-                      ),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(11),
-                      ),
-                    ),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton.icon(
+                onPressed: () => openRescheduleDialog(item),
+                icon: const Icon(
+                  Icons.event_repeat,
+                  size: 18,
+                ),
+                label: const Text(
+                  "Re-Schedule",
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.bold,
                   ),
                 ),
-
-                const SizedBox(width: 10),
-
-                Expanded(
-                  child: ElevatedButton.icon(
-                    onPressed: () => openPreScheduleDialog(item),
-                    icon: const Icon(
-                      Icons.event_available,
-                      size: 17,
-                    ),
-                    label: const Text(
-                      "Pre-Schedule",
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: greenColor,
-                      foregroundColor: Colors.white,
-                      elevation: 0,
-                      padding: const EdgeInsets.symmetric(
-                        vertical: 13,
-                      ),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(11),
-                      ),
-                    ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: orangeColor,
+                  foregroundColor: Colors.white,
+                  elevation: 0,
+                  padding: const EdgeInsets.symmetric(
+                    vertical: 14,
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(11),
                   ),
                 ),
-              ],
+              ),
             ),
           ],
         ),
@@ -1207,7 +1121,10 @@ class _StudentTodayClassesState extends State<StudentTodayClasses> {
                   child: ListView(
                     physics: const AlwaysScrollableScrollPhysics(),
                     padding: const EdgeInsets.fromLTRB(
-                      16, 18, 16, 25,
+                      16,
+                      18,
+                      16,
+                      25,
                     ),
                     children: [
 
@@ -1309,7 +1226,7 @@ class AvailableSlot {
     );
   }
 
-  // Date formatted for display.
+  // DATE FORMATTED FOR DISPLAY
 
   String get formattedDate {
     if (classDate.isEmpty) return "Date unavailable";
@@ -1324,7 +1241,7 @@ class AvailableSlot {
     }
   }
 
-  // Date sent to backend as YYYY-MM-DD.
+  // DATE SENT TO BACKEND AS YYYY-MM-DD
 
   String get dateOnlyString {
     if (classDate.isEmpty) return "";
@@ -1386,38 +1303,55 @@ class TodayClass {
   factory TodayClass.fromJson(Map<String, dynamic> json) {
     return TodayClass(
       requestId: int.tryParse(
-            json["request_id"]?.toString() ?? "0",
+            json["request_id"]?.toString() ??
+                json["requestId"]?.toString() ??
+                "0",
           ) ??
           0,
 
       tutorId: int.tryParse(
-            json["tutor_id"]?.toString() ?? "0",
+            json["tutor_id"]?.toString() ??
+                json["tutorId"]?.toString() ??
+                "0",
           ) ??
           0,
 
-      tutorName: json["tutor_name"]?.toString() ?? "",
+      tutorName: json["tutor_name"]?.toString() ??
+          json["tutorName"]?.toString() ??
+          "",
 
       courseId: int.tryParse(
-            json["course_id"]?.toString() ?? "0",
+            json["course_id"]?.toString() ??
+                json["courseId"]?.toString() ??
+                "0",
           ) ??
           0,
 
-      courseName: json["course_name"]?.toString() ?? "",
+      courseName: json["course_name"]?.toString() ??
+          json["courseName"]?.toString() ??
+          "",
 
-      classDate: json["class_date"]?.toString() ?? "",
+      classDate: json["class_date"]?.toString() ??
+          json["classDate"]?.toString() ??
+          "",
 
       day: json["day"]?.toString() ?? "",
 
       time: json["time"]?.toString() ?? "",
 
-      requestType: json["request_type"]?.toString() ?? "",
+      requestType: json["request_type"]?.toString() ??
+          json["requestType"]?.toString() ??
+          "",
 
       status: json["status"]?.toString() ?? "",
 
-      requestDate: json["request_date"]?.toString() ?? "",
+      requestDate: json["request_date"]?.toString() ??
+          json["requestDate"]?.toString() ??
+          "",
     );
   }
 }
+
 
 
 

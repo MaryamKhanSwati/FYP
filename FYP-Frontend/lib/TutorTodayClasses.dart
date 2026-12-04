@@ -1,4 +1,6 @@
+
 import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:house_of_tutor/TutorAddSubject.dart';
 import 'package:house_of_tutor/TutorDrawer.dart';
@@ -25,9 +27,7 @@ class AvailableSlot {
     return AvailableSlot(
       day: json['day']?.toString() ?? '',
       time: json['time']?.toString() ?? '',
-      classDate: DateTime.parse(
-        json['classDate'].toString(),
-      ),
+      classDate: DateTime.parse(json['classDate'].toString()),
     );
   }
 }
@@ -67,9 +67,18 @@ class _TutorTodayClassesState extends State<TutorTodayClasses> {
 
   String formatDate(DateTime date) {
     const months = [
-      'January', 'February', 'March', 'April',
-      'May', 'June', 'July', 'August',
-      'September', 'October', 'November', 'December'
+      'January',
+      'February',
+      'March',
+      'April',
+      'May',
+      'June',
+      'July',
+      'August',
+      'September',
+      'October',
+      'November',
+      'December',
     ];
 
     return '${date.day} ${months[date.month - 1]} ${date.year}';
@@ -77,8 +86,13 @@ class _TutorTodayClassesState extends State<TutorTodayClasses> {
 
   String getDayName(DateTime date) {
     const days = [
-      'Monday', 'Tuesday', 'Wednesday',
-      'Thursday', 'Friday', 'Saturday', 'Sunday'
+      'Monday',
+      'Tuesday',
+      'Wednesday',
+      'Thursday',
+      'Friday',
+      'Saturday',
+      'Sunday',
     ];
 
     return days[date.weekday - 1];
@@ -187,8 +201,7 @@ class _TutorTodayClassesState extends State<TutorTodayClasses> {
     }
 
     try {
-      final response =
-          await ApiClient.get('/api/Tutor/today-classes');
+      final response = await ApiClient.get('/api/Tutor/today-classes');
 
       debugPrint('TODAY STATUS: ${response.statusCode}');
       debugPrint('TODAY BODY: ${response.body}');
@@ -307,8 +320,7 @@ class _TutorTodayClassesState extends State<TutorTodayClasses> {
           ),
           actions: [
             TextButton(
-              onPressed: () =>
-                  Navigator.pop(dialogContext, false),
+              onPressed: () => Navigator.pop(dialogContext, false),
               child: const Text('No, Keep It'),
             ),
             ElevatedButton(
@@ -316,8 +328,7 @@ class _TutorTodayClassesState extends State<TutorTodayClasses> {
                 backgroundColor: const Color(0xFFE05252),
                 foregroundColor: Colors.white,
               ),
-              onPressed: () =>
-                  Navigator.pop(dialogContext, true),
+              onPressed: () => Navigator.pop(dialogContext, true),
               child: const Text('Yes, Cancel'),
             ),
           ],
@@ -364,13 +375,14 @@ class _TutorTodayClassesState extends State<TutorTodayClasses> {
   }
 
   // =====================================================
-  // GET AVAILABLE SLOTS FROM BACKEND
+  // GET AVAILABLE RESCHEDULE SLOTS FROM BACKEND
   // =====================================================
 
   Future<List<AvailableSlot>> fetchAvailableSlots({
     required int requestId,
-    required String requestType,
   }) async {
+    const requestType = 'Reschedule';
+
     final endpoint =
         '/api/Tutor/available-slots/$requestId/$requestType';
 
@@ -418,19 +430,16 @@ class _TutorTodayClassesState extends State<TutorTodayClasses> {
   }
 
   // =====================================================
-  // CREATE RESCHEDULE / PRESCHEDULE REQUEST
+  // CREATE RESCHEDULE REQUEST
   // =====================================================
 
   Future<bool> createScheduleRequest({
     required int requestId,
-    required String requestType,
     required AvailableSlot slot,
   }) async {
-    final endpoint = requestType == 'Preschedule'
-        ? '/api/Tutor/create-preschedule'
-        : '/api/Tutor/create-reschedule';
+    const endpoint = '/api/Tutor/create-reschedule';
 
-    // Send date at midnight without a timezone conversion.
+    // Send date at midnight without timezone conversion.
     final date = slot.classDate;
 
     final String formattedDate =
@@ -445,22 +454,22 @@ class _TutorTodayClassesState extends State<TutorTodayClasses> {
       'time': slot.time,
     };
 
-    debugPrint('CREATE SCHEDULE ENDPOINT: $endpoint');
-    debugPrint('CREATE SCHEDULE BODY: $body');
+    debugPrint('CREATE RESCHEDULE ENDPOINT: $endpoint');
+    debugPrint('CREATE RESCHEDULE BODY: $body');
 
     final response = await ApiClient.post(
       endpoint,
       body,
     );
 
-    debugPrint('CREATE SCHEDULE STATUS: ${response.statusCode}');
-    debugPrint('CREATE SCHEDULE RESPONSE: ${response.body}');
+    debugPrint('CREATE RESCHEDULE STATUS: ${response.statusCode}');
+    debugPrint('CREATE RESCHEDULE RESPONSE: ${response.body}');
 
     if (response.statusCode == 200) {
       return true;
     }
 
-    String message = 'Unable to create schedule request.';
+    String message = 'Unable to create re-schedule request.';
 
     try {
       final decoded = jsonDecode(
@@ -480,12 +489,11 @@ class _TutorTodayClassesState extends State<TutorTodayClasses> {
   }
 
   // =====================================================
-  // OPEN AVAILABLE SLOTS BOTTOM SHEET
+  // OPEN AVAILABLE RESCHEDULE SLOTS BOTTOM SHEET
   // =====================================================
 
   Future<void> openAvailableSlots({
     required int requestId,
-    required String requestType,
   }) async {
     if (requestId <= 0) {
       showMessage('Invalid class request ID.');
@@ -499,7 +507,6 @@ class _TutorTodayClassesState extends State<TutorTodayClasses> {
     try {
       final slotsFuture = fetchAvailableSlots(
         requestId: requestId,
-        requestType: requestType,
       );
 
       if (!mounted) return;
@@ -510,7 +517,6 @@ class _TutorTodayClassesState extends State<TutorTodayClasses> {
         backgroundColor: Colors.transparent,
         builder: (sheetContext) {
           return AvailableSlotsSheet(
-            requestType: requestType,
             slotsFuture: slotsFuture,
             mainColor: mainColor,
             textColor: textColor,
@@ -520,7 +526,6 @@ class _TutorTodayClassesState extends State<TutorTodayClasses> {
               try {
                 final success = await createScheduleRequest(
                   requestId: requestId,
-                  requestType: requestType,
                   slot: slot,
                 );
 
@@ -549,7 +554,7 @@ class _TutorTodayClassesState extends State<TutorTodayClasses> {
 
       if (result == true) {
         showMessage(
-          '$requestType request sent successfully.',
+          'Re-Schedule request sent successfully.',
           success: true,
         );
 
@@ -926,7 +931,7 @@ class _TutorTodayClassesState extends State<TutorTodayClasses> {
 
                 const SizedBox(height: 9),
 
-                // RESCHEDULE + PRESCHEDULE
+                // RE-SCHEDULE ONLY
                 Row(
                   children: [
                     actionButton(
@@ -936,18 +941,6 @@ class _TutorTodayClassesState extends State<TutorTodayClasses> {
                       isLoading: isProcessing,
                       onTap: () => openAvailableSlots(
                         requestId: requestId,
-                        requestType: 'Reschedule',
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    actionButton(
-                      label: 'Pre-Schedule',
-                      icon: Icons.event_available_rounded,
-                      color: const Color(0xFFB7791F),
-                      isLoading: isProcessing,
-                      onTap: () => openAvailableSlots(
-                        requestId: requestId,
-                        requestType: 'Preschedule',
                       ),
                     ),
                   ],
@@ -1305,11 +1298,10 @@ class _TutorTodayClassesState extends State<TutorTodayClasses> {
 }
 
 // =====================================================
-// AVAILABLE SLOTS BOTTOM SHEET
+// AVAILABLE RESCHEDULE SLOTS BOTTOM SHEET
 // =====================================================
 
 class AvailableSlotsSheet extends StatefulWidget {
-  final String requestType;
   final Future<List<AvailableSlot>> slotsFuture;
 
   final Color mainColor;
@@ -1322,7 +1314,6 @@ class AvailableSlotsSheet extends StatefulWidget {
 
   const AvailableSlotsSheet({
     super.key,
-    required this.requestType,
     required this.slotsFuture,
     required this.mainColor,
     required this.textColor,
@@ -1340,11 +1331,7 @@ class _AvailableSlotsSheetState extends State<AvailableSlotsSheet> {
   AvailableSlot? selectedSlot;
   bool submitting = false;
 
-  bool get isReschedule => widget.requestType == 'Reschedule';
-
-  Color get accentColor => isReschedule
-      ? const Color(0xFF3979D6)
-      : const Color(0xFFB7791F);
+  final Color accentColor = const Color(0xFF3979D6);
 
   @override
   Widget build(BuildContext context) {
@@ -1382,9 +1369,7 @@ class _AvailableSlotsSheetState extends State<AvailableSlotsSheet> {
                     borderRadius: BorderRadius.circular(15),
                   ),
                   child: Icon(
-                    isReschedule
-                        ? Icons.event_repeat_rounded
-                        : Icons.event_available_rounded,
+                    Icons.event_repeat_rounded,
                     color: accentColor,
                     size: 25,
                   ),
@@ -1395,9 +1380,7 @@ class _AvailableSlotsSheetState extends State<AvailableSlotsSheet> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        isReschedule
-                            ? 'Re-Schedule Class'
-                            : 'Pre-Schedule Class',
+                        'Re-Schedule Class',
                         style: TextStyle(
                           color: widget.textColor,
                           fontSize: 19,
@@ -1429,8 +1412,7 @@ class _AvailableSlotsSheetState extends State<AvailableSlotsSheet> {
             child: FutureBuilder<List<AvailableSlot>>(
               future: widget.slotsFuture,
               builder: (context, snapshot) {
-                if (snapshot.connectionState ==
-                    ConnectionState.waiting) {
+                if (snapshot.connectionState == ConnectionState.waiting) {
                   return Center(
                     child: Padding(
                       padding: const EdgeInsets.all(45),
@@ -1529,12 +1511,10 @@ class _AvailableSlotsSheetState extends State<AvailableSlotsSheet> {
                             ),
                           ),
                           const SizedBox(height: 8),
-                          Text(
-                            isReschedule
-                                ? 'No suitable future slots were found for this class.'
-                                : 'No suitable previous slots were found for this class.',
+                          const Text(
+                            'No suitable future slots were found for this class.',
                             textAlign: TextAlign.center,
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 13,
                               height: 1.5,
                               color: Color(0xFF87949A),
@@ -1572,13 +1552,11 @@ class _AvailableSlotsSheetState extends State<AvailableSlotsSheet> {
                             size: 20,
                           ),
                           const SizedBox(width: 10),
-                          Expanded(
+                          const Expanded(
                             child: Text(
-                              isReschedule
-                                  ? 'Choose a future date for this class.'
-                                  : 'Choose an earlier date for this class.',
+                              'Choose a future date for this class.',
                               style: TextStyle(
-                                color: widget.textColor,
+                                color: Color(0xFF263238),
                                 fontSize: 12,
                                 height: 1.4,
                               ),
@@ -1607,8 +1585,7 @@ class _AvailableSlotsSheetState extends State<AvailableSlotsSheet> {
                     ),
                     const SizedBox(height: 10),
                     ...slots.map((slot) {
-                      final bool isSelected =
-                          selectedSlot == slot;
+                      final bool isSelected = selectedSlot == slot;
 
                       return InkWell(
                         onTap: submitting
@@ -1772,19 +1749,17 @@ class _AvailableSlotsSheetState extends State<AvailableSlotsSheet> {
                             color: Colors.white,
                           ),
                         )
-                      : Row(
+                      : const Row(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
-                            const Icon(
+                            Icon(
                               Icons.send_rounded,
                               size: 18,
                             ),
-                            const SizedBox(width: 9),
+                            SizedBox(width: 9),
                             Text(
-                              isReschedule
-                                  ? 'Send Re-Schedule Request'
-                                  : 'Send Pre-Schedule Request',
-                              style: const TextStyle(
+                              'Send Re-Schedule Request',
+                              style: TextStyle(
                                 fontWeight: FontWeight.bold,
                                 fontSize: 13,
                               ),
@@ -1800,6 +1775,7 @@ class _AvailableSlotsSheetState extends State<AvailableSlotsSheet> {
     );
   }
 }
+
 
 
 

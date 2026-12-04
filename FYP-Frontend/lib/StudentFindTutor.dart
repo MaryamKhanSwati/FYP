@@ -51,22 +51,27 @@ class _StudentFindTutorState extends State<StudentFindTutor> {
   final TextEditingController learningDurationController =
       TextEditingController();
 
-  final TextEditingController acceleratedWeeksController =
-      TextEditingController();
-
-  final TextEditingController classesPerWeekController =
-      TextEditingController();
-
-  // Each tutor has its OWN selected slot.
-  // Key = tutorId, Value = {'day': ..., 'time': ...}
+  // Each tutor has its OWN selected weekly slots.
+  // Key = tutorId, Value = list of {'day': ..., 'time': ...}
+  // The enrolled course plan decides how many slots per week
+  // each tutor needs (Normal = 1, Fast Track 8w/2 = 2, Fast
+  // Track 4w/4 = 4). The backend rejects the request when a
+  // tutor does not have exactly that many slots.
   // Map literal is a LinkedHashMap, so selection order
   // (queue order) is preserved.
-  final Map<int, Map<String, String>> selectedSlots =
-      <int, Map<String, String>>{};
+  final Map<int, List<Map<String, String>>> selectedSlots =
+      <int, List<Map<String, String>>>{};
 
-  String learningMode = 'SpecificTime';
+  // Filled from the search response wrapper (plan_type /
+  // required_slots_per_week) so the dialog and the pre-submit
+  // check can enforce the enrolled plan. The backend takes
+  // the plan from the student's enrollment, NOT from the
+  // request body, so there is no plan selector anymore.
+  String enrolledPlanType = '';
+  int requiredSlotsPerWeek = 0;
+
+  String learningMode = 'FullTime';
   String learningDurationUnit = 'Days';
-  String planType = 'Normal';
 
   DateTime startDate = DateTime.now();
 
@@ -81,8 +86,6 @@ class _StudentFindTutorState extends State<StudentFindTutor> {
   void dispose() {
     searchController.dispose();
     learningDurationController.dispose();
-    acceleratedWeeksController.dispose();
-    classesPerWeekController.dispose();
     super.dispose();
   }
 
@@ -418,6 +421,17 @@ class _StudentFindTutorState extends State<StudentFindTutor> {
           tutors = data;
         }
 
+        if (data is Map) {
+          enrolledPlanType =
+              data['plan_type']?.toString() ?? '';
+
+          final dynamic required =
+              data['required_slots_per_week'];
+
+          requiredSlotsPerWeek =
+              required is num ? required.toInt() : 0;
+        }
+
         setState(() {
           tutorsList = tutors;
           filteredTutors = List.from(tutors);
@@ -492,30 +506,47 @@ class _StudentFindTutorState extends State<StudentFindTutor> {
   // ============================================================
 
   bool _isSlotSelected(int tutorId, String day, String time) {
-    final slot = selectedSlots[tutorId];
+    final slots = selectedSlots[tutorId];
 
-    if (slot == null) return false;
+    if (slots == null) return false;
 
-    return slot['day']!.trim().toLowerCase() ==
-            day.trim().toLowerCase() &&
-        slot['time']!.trim().toLowerCase() ==
-            time.trim().toLowerCase();
+    return slots.any(
+      (slot) =>
+          slot['day']!.trim().toLowerCase() ==
+              day.trim().toLowerCase() &&
+          slot['time']!.trim().toLowerCase() ==
+              time.trim().toLowerCase(),
+    );
   }
 
-  // Tap a slot  -> tutor is selected with that slot.
-  // Tap another slot of same tutor -> slot is replaced.
-  // Tap the same slot again -> tutor is removed.
+  // Tap a slot -> the slot is added to this tutor's weekly
+  // slots (a tutor may get 1, 2 or 4 slots depending on the
+  // enrolled plan). Tap the same slot again -> only that
+  // slot is removed; when the last slot goes, the tutor is
+  // removed too.
   void _toggleSlot(int tutorId, String day, String time) {
     setState(() {
-      if (_isSlotSelected(tutorId, day, time)) {
-        selectedSlots.remove(tutorId);
+      final slots = selectedSlots.putIfAbsent(
+        tutorId,
+        () => <Map<String, String>>[],
+      );
+
+      final int existing = slots.indexWhere(
+        (slot) =>
+            slot['day']!.trim().toLowerCase() ==
+                day.trim().toLowerCase() &&
+            slot['time']!.trim().toLowerCase() ==
+                time.trim().toLowerCase(),
+      );
+
+      if (existing >= 0) {
+        slots.removeAt(existing);
+
+        if (slots.isEmpty) {
+          selectedSlots.remove(tutorId);
+        }
       } else {
-        // Remove first so the tutor keeps a clean queue position
-        // only when newly added; replacing keeps existing order.
-        selectedSlots[tutorId] = {
-          'day': day.trim(),
-          'time': time.trim(),
-        };
+        slots.add({'day': day.trim(), 'time': time.trim()});
       }
     });
   }
@@ -587,28 +618,21 @@ class _StudentFindTutorState extends State<StudentFindTutor> {
     // ACCELERATED PLAN
     // ----------------------------------------------------------
 
-    int? requestedWeeks;
-    int? requestedClasses;
-
-    if (planType == 'Accelerated') {
-      requestedWeeks = int.tryParse(
-        acceleratedWeeksController.text.trim(),
-      );
-
-      requestedClasses = int.tryParse(
-        classesPerWeekController.text.trim(),
-      );
-
-      if (requestedWeeks == null || requestedWeeks <= 0) {
-        _showError(
-          'Enter a valid accelerated course duration in weeks.',
-        );
-        return;
-      }
-
-      if (requestedClasses == null || requestedClasses <= 0) {
-        _showError('Enter valid classes per week.');
-        return;
+    // The enrolled plan (not the request body) decides how
+    // many slots each tutor must have. The backend rejects
+    // the whole request when the count does not match, so
+    // check it here first and show a clear message.
+    if (requiredSlotsPerWeek > 0) {
+      for (final entry in selectedSlots.entries) {
+        if (entry.value.length != requiredSlotsPerWeek) {
+          _showError(
+            '${_getTutorNameById(entry.key)}: your course plan '
+            'needs exactly $requiredSlotsPerWeek slot(s) per week '
+            'for every tutor, but this tutor has '
+            '${entry.value.length} selected.',
+          );
+          return;
+        }
       }
     }
 
@@ -620,20 +644,47 @@ class _StudentFindTutorState extends State<StudentFindTutor> {
 
     try {
       // --------------------------------------------------------
-      // TUTOR REQUESTS (each tutor has its own day and time)
+      // TUTOR REQUESTS (each tutor has its own weekly slots)
       // Order = queue order (first selected = first in queue)
+      // "slots" holds ALL weekly slots for that tutor; the
+      // backend requires exactly required_slots_per_week of
+      // them (Normal = 1, Fast Track = 2 or 4).
       // --------------------------------------------------------
 
       final tutorRequests = selectedSlots.entries
           .map((entry) => {
                 'tutor_id': entry.key,
-                'day': entry.value['day'],
-                'time': entry.value['time'],
+
+                // Primary slot = first selected slot.
+                // CreateTutorRequestDto.day/time are NON-NULLABLE
+                // strings and the project has nullable reference
+                // types enabled, so model binding treats them as
+                // implicitly required — they must always be sent
+                // (same shape as the group's React reference app).
+                'day': entry.value.first['day'],
+                'time': entry.value.first['time'],
+
+                // ALL weekly slots selected for this tutor
+                // (exactly required_slots_per_week of them).
+                'slots': entry.value
+                    .map(
+                      (slot) => {
+                        'day': slot['day'],
+                        'time': slot['time'],
+                      },
+                    )
+                    .toList(),
               })
           .toList();
 
       // --------------------------------------------------------
-      // BACKEND REQUEST BODY
+      // BACKEND REQUEST BODY — identical to the group's React
+      // reference implementation (StudentFindTutor.js):
+      // course_id, tutor_requests[{tutor_id, day, time, slots}],
+      // learning_mode, learning_duration, learning_duration_unit.
+      // plan_type / requested_duration_weeks /
+      // requested_classes_per_week are NOT sent: the backend
+      // reads the plan from the student's enrollment.
       // --------------------------------------------------------
 
       final requestBody = <String, dynamic>{
@@ -643,20 +694,17 @@ class _StudentFindTutorState extends State<StudentFindTutor> {
 
         'learning_mode': learningMode,
 
-        // Required only for SpecificTime.
-        if (learningMode == 'SpecificTime') ...{
-          'learning_duration': learningDuration,
-          'learning_duration_unit': learningDurationUnit,
-        },
+        // Always sent (null for FullTime), exactly like the
+        // React reference — the backend only reads them for
+        // SpecificTime.
+        'learning_duration':
+            learningMode == 'SpecificTime' ? learningDuration : null,
+        'learning_duration_unit':
+            learningMode == 'SpecificTime' ? learningDurationUnit : null,
 
-        'plan_type': planType,
-
-        // Sent only for Accelerated.
-        if (planType == 'Accelerated') ...{
-          'requested_duration_weeks': requestedWeeks,
-          'requested_classes_per_week': requestedClasses,
-        },
-
+        // Optional field. The React reference omits it (the
+        // backend then defaults to today); this screen keeps its
+        // Course Start Date picker, so the chosen date is sent.
         'start_date': _formatDate(startDate),
       };
 
@@ -684,8 +732,6 @@ class _StudentFindTutorState extends State<StudentFindTutor> {
           selectedSlots.clear();
 
           learningDurationController.clear();
-          acceleratedWeeksController.clear();
-          classesPerWeekController.clear();
         });
 
         _showSuccessDialog(
@@ -735,7 +781,7 @@ class _StudentFindTutorState extends State<StudentFindTutor> {
         data is Map ? data['total_tutors'] : null;
 
     final plan =
-        data is Map ? data['plan_type'] : planType;
+        data is Map ? data['plan_type'] : '';
 
     final deadline =
         data is Map ? data['response_deadline'] : null;
@@ -940,405 +986,345 @@ class _StudentFindTutorState extends State<StudentFindTutor> {
   // BOOKING CONFIRMATION DIALOG
   // ============================================================
 
-  void _showBookingDialog() {
-    if (selectedSlots.isEmpty) {
-      _showError('Select a tutor and time slot first.');
-      return;
-    }
+  
+void _showBookingDialog() {
+  if (selectedSlots.isEmpty) {
+    _showError('Select a tutor and time slot first.');
+    return;
+  }
 
-    String dialogLearningMode = learningMode;
-    String dialogDurationUnit = learningDurationUnit;
-    String dialogPlanType = planType;
+  // Always select FullTime by default whenever dialog opens.
+  String dialogLearningMode = 'FullTime';
 
-    final learningDurationDialog = TextEditingController(
-      text: learningDurationController.text,
-    );
+  // Default duration unit.
+  String dialogDurationUnit = 'Days';
 
-    final acceleratedWeeksDialog = TextEditingController(
-      text: acceleratedWeeksController.text,
-    );
+  // Start with an empty duration.
+  final learningDurationDialog = TextEditingController();
 
-    final classesDialog = TextEditingController(
-      text: classesPerWeekController.text,
-    );
+  DateTime dialogStartDate = startDate;
 
-    DateTime dialogStartDate = startDate;
-
-    showDialog(
-      context: context,
-      builder: (dialogContext) {
-        return StatefulBuilder(
-          builder: (context, setDialogState) {
-            return AlertDialog(
-              backgroundColor: Colors.white,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(22),
-              ),
-              title: Row(
-                children: [
-                  Container(
-                    height: 42,
-                    width: 42,
-                    decoration: BoxDecoration(
-                      color: Colors.teal.shade50,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: const Icon(
-                      Icons.assignment_outlined,
-                      color: primaryColor,
+  showDialog(
+    context: context,
+    builder: (dialogContext) {
+      return StatefulBuilder(
+        builder: (context, setDialogState) {
+          return AlertDialog(
+            backgroundColor: Colors.white,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(22),
+            ),
+            title: Row(
+              children: [
+                Container(
+                  height: 42,
+                  width: 42,
+                  decoration: BoxDecoration(
+                    color: Colors.teal.shade50,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: const Icon(
+                    Icons.assignment_outlined,
+                    color: primaryColor,
+                  ),
+                ),
+                const SizedBox(width: 11),
+                const Expanded(
+                  child: Text(
+                    'Confirm Request',
+                    style: TextStyle(
+                      fontSize: 19,
+                      fontWeight: FontWeight.bold,
                     ),
                   ),
-                  const SizedBox(width: 11),
-                  const Expanded(
-                    child: Text(
-                      'Confirm Request',
-                      style: TextStyle(
-                        fontSize: 19,
-                        fontWeight: FontWeight.bold,
+                ),
+              ],
+            ),
+            content: SizedBox(
+              width: double.maxFinite,
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _dialogSectionTitle(
+                      'Request Summary (Queue Order)',
+                    ),
+
+                    ...selectedSlots.entries
+                        .toList()
+                        .asMap()
+                        .entries
+                        .map((item) {
+                      final position = item.key + 1;
+                      final tutorId = item.value.key;
+                      final slots = item.value.value;
+
+                      final slotsText = slots
+                          .map(
+                            (slot) =>
+                                '${slot['day']} - ${slot['time']}',
+                          )
+                          .join('\n');
+
+                      return _dialogInfo(
+                        Icons.person_outline,
+                        '#$position ${_getTutorNameById(tutorId)}\n'
+                        '$slotsText',
+                      );
+                    }),
+
+                    const SizedBox(height: 20),
+
+                    _dialogSectionTitle('Course Plan'),
+
+                    const SizedBox(height: 9),
+
+                    _informationBox(
+                      enrolledPlanType.isNotEmpty
+                          ? '$enrolledPlanType Plan'
+                          : 'Your Course Plan',
+                      requiredSlotsPerWeek > 0
+                          ? 'This plan needs exactly '
+                              '$requiredSlotsPerWeek slot(s) per '
+                              'week for every tutor. The plan is '
+                              'fixed by your enrollment and cannot '
+                              'be changed here.'
+                          : 'The plan is fixed by your enrollment '
+                              'and cannot be changed here.',
+                      Colors.teal,
+                    ),
+
+                    const SizedBox(height: 20),
+
+                    // _dialogSectionTitle('Course Start Date'),
+
+                    // const SizedBox(height: 9),
+
+                    // InkWell(
+                    //   borderRadius: BorderRadius.circular(12),
+                    //   onTap: () async {
+                    //     final now = DateTime.now();
+
+                    //     final today = DateTime(
+                    //       now.year,
+                    //       now.month,
+                    //       now.day,
+                    //     );
+
+                    //     final selected = await showDatePicker(
+                    //       context: dialogContext,
+                    //       initialDate:
+                    //           dialogStartDate.isBefore(today)
+                    //               ? today
+                    //               : dialogStartDate,
+                    //       firstDate: today,
+                    //       lastDate: DateTime(2100),
+                    //       builder: (context, child) {
+                    //         return Theme(
+                    //           data: Theme.of(context).copyWith(
+                    //             colorScheme:
+                    //                 const ColorScheme.light(
+                    //               primary: primaryColor,
+                    //             ),
+                    //           ),
+                    //           child: child!,
+                    //         );
+                    //       },
+                    //     );
+
+                    //     if (selected != null) {
+                    //       setDialogState(() {
+                    //         dialogStartDate = selected;
+                    //       });
+                    //     }
+                    //   },
+                    //   child: Container(
+                    //     width: double.infinity,
+                    //     padding: const EdgeInsets.all(14),
+                    //     decoration: BoxDecoration(
+                    //       border: Border.all(
+                    //         color: Colors.grey.shade300,
+                    //       ),
+                    //       borderRadius: BorderRadius.circular(12),
+                    //     ),
+                    //     child: Row(
+                    //       children: [
+                    //         const Icon(
+                    //           Icons.date_range_outlined,
+                    //           color: primaryColor,
+                    //         ),
+                    //         const SizedBox(width: 10),
+                    //         Expanded(
+                    //           child: Text(
+                    //             _formatDisplayDate(dialogStartDate),
+                    //             style: const TextStyle(
+                    //               fontWeight: FontWeight.w600,
+                    //             ),
+                    //           ),
+                    //         ),
+                    //         const Icon(
+                    //           Icons.keyboard_arrow_down,
+                    //           color: Colors.grey,
+                    //         ),
+                    //       ],
+                    //     ),
+                    //   ),
+                    // ),
+
+                    const SizedBox(height: 20),
+
+                    // _dialogSectionTitle('Learning Mode'),
+
+                    // const SizedBox(height: 9),
+
+                    // DropdownButtonFormField<String>(
+                    //   // FullTime is ALWAYS selected initially.
+                    //   value: 'FullTime',
+                    //   isExpanded: true,
+                    //   decoration: _inputDecoration(
+                    //     'Select learning mode',
+                    //     Icons.access_time,
+                    //   ),
+                    //   items: const [
+                    //     DropdownMenuItem(
+                    //       value: 'FullTime',
+                    //       child: Text('Full Time'),
+                    //     ),
+                    //     DropdownMenuItem(
+                    //       value: 'SpecificTime',
+                    //       child: Text('Specific Time'),
+                    //     ),
+                    //   ],
+                    //   onChanged: (value) {
+                    //     if (value == null) return;
+
+                    //     setDialogState(() {
+                    //       dialogLearningMode = value;
+                    //     });
+                    //   },
+                    // ),
+
+                    // if (dialogLearningMode == 'SpecificTime') ...[
+                    //   const SizedBox(height: 12),
+
+                    //   TextField(
+                    //     controller: learningDurationDialog,
+                    //     keyboardType: TextInputType.number,
+                    //     decoration: _inputDecoration(
+                    //       'Learning duration',
+                    //       Icons.timelapse,
+                    //     ),
+                    //   ),
+
+                    //   const SizedBox(height: 12),
+
+                    //   DropdownButtonFormField<String>(
+                    //     value: dialogDurationUnit,
+                    //     isExpanded: true,
+                    //     decoration: _inputDecoration(
+                    //       'Duration unit',
+                    //       Icons.schedule,
+                    //     ),
+                    //     items: const [
+                    //       DropdownMenuItem(
+                    //         value: 'Days',
+                    //         child: Text('Days'),
+                    //       ),
+                    //       DropdownMenuItem(
+                    //         value: 'Weeks',
+                    //         child: Text('Weeks'),
+                    //       ),
+                    //       DropdownMenuItem(
+                    //         value: 'Months',
+                    //         child: Text('Months'),
+                    //       ),
+                    //     ],
+                    //     onChanged: (value) {
+                    //       if (value == null) return;
+
+                    //       setDialogState(() {
+                    //         dialogDurationUnit = value;
+                    //       });
+                    //     },
+                    //   ),
+                    // ],
+                  ],
+                ),
+              ),
+            ),
+            actionsPadding: const EdgeInsets.fromLTRB(
+              18,
+              0,
+              18,
+              16,
+            ),
+            actions: [
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: isSubmitting
+                          ? null
+                          : () {
+                              Navigator.pop(dialogContext);
+                            },
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(0, 48),
+                        foregroundColor: Colors.black54,
+                        side: BorderSide(
+                          color: Colors.grey.shade300,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
                       ),
+                      child: const Text('Cancel'),
+                    ),
+                  ),
+
+                  const SizedBox(width: 10),
+
+                  Expanded(
+                    child: ElevatedButton(
+                      onPressed: isSubmitting
+                          ? null
+                          : () async {
+                              // Save selected learning mode.
+                              learningMode = dialogLearningMode;
+
+                              learningDurationUnit =
+                                  dialogDurationUnit;
+
+                              startDate = dialogStartDate;
+
+                              if (learningMode == 'SpecificTime') {
+                                learningDurationController.text =
+                                    learningDurationDialog.text.trim();
+                              } else {
+                                learningDurationController.clear();
+                              }
+
+                              Navigator.pop(dialogContext);
+
+                              await bookClassRequest();
+                            },
+                      style: _primaryButtonStyle(),
+                      child: const Text('Send Request'),
                     ),
                   ),
                 ],
               ),
-              content: SizedBox(
-                width: double.maxFinite,
-                child: SingleChildScrollView(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      _dialogSectionTitle(
-                        'Request Summary (Queue Order)',
-                      ),
+            ],
+          );
+        },
+      );
+    },
+  ).then((_) {
+    learningDurationDialog.dispose();
+  });
+}
 
-                      ...selectedSlots.entries
-                          .toList()
-                          .asMap()
-                          .entries
-                          .map((item) {
-                        final position = item.key + 1;
-                        final tutorId = item.value.key;
-                        final slot = item.value.value;
-
-                        return _dialogInfo(
-                          Icons.person_outline,
-                          '#$position  ${_getTutorNameById(tutorId)}\n'
-                          '${slot['day']} - ${slot['time']}',
-                        );
-                      }),
-
-                      const SizedBox(height: 20),
-
-                      _dialogSectionTitle('Course Plan'),
-
-                      const SizedBox(height: 9),
-
-                      DropdownButtonFormField<String>(
-                        value: dialogPlanType,
-                        isExpanded: true,
-                        decoration: _inputDecoration(
-                          'Select course plan',
-                          Icons.menu_book_outlined,
-                        ),
-                        items: const [
-                          DropdownMenuItem(
-                            value: 'Normal',
-                            child: Text('Normal Plan'),
-                          ),
-                          DropdownMenuItem(
-                            value: 'Accelerated',
-                            child: Text('Accelerated / Fast Track'),
-                          ),
-                        ],
-                        onChanged: (value) {
-                          if (value == null) return;
-
-                          setDialogState(() {
-                            dialogPlanType = value;
-                          });
-                        },
-                      ),
-
-                      if (dialogPlanType == 'Normal') ...[
-                        const SizedBox(height: 10),
-                        _informationBox(
-                          'Normal Plan',
-                          'The course will follow the standard duration '
-                          'and classes per week configured by Admin.',
-                          Colors.teal,
-                        ),
-                      ],
-
-                      if (dialogPlanType == 'Accelerated') ...[
-                        const SizedBox(height: 12),
-                        _informationBox(
-                          'Fast Track Plan',
-                          'The total number of classes must remain equal '
-                          'to the original course plan. Your selected '
-                          'duration must be shorter than the standard duration.',
-                          Colors.orange,
-                        ),
-                        const SizedBox(height: 12),
-
-                        TextField(
-                          controller: acceleratedWeeksDialog,
-                          keyboardType: TextInputType.number,
-                          decoration: _inputDecoration(
-                            'Requested duration (weeks)',
-                            Icons.calendar_today_outlined,
-                          ),
-                        ),
-
-                        const SizedBox(height: 12),
-
-                        TextField(
-                          controller: classesDialog,
-                          keyboardType: TextInputType.number,
-                          decoration: _inputDecoration(
-                            'Requested classes per week',
-                            Icons.event_available_outlined,
-                          ),
-                        ),
-                      ],
-
-                      const SizedBox(height: 20),
-
-                      _dialogSectionTitle('Course Start Date'),
-
-                      const SizedBox(height: 9),
-
-                      InkWell(
-                        borderRadius: BorderRadius.circular(12),
-                        onTap: () async {
-                          final now = DateTime.now();
-
-                          final today = DateTime(
-                            now.year,
-                            now.month,
-                            now.day,
-                          );
-
-                          final selected = await showDatePicker(
-                            context: dialogContext,
-                            initialDate:
-                                dialogStartDate.isBefore(today)
-                                    ? today
-                                    : dialogStartDate,
-                            firstDate: today,
-                            lastDate: DateTime(2100),
-                            builder: (context, child) {
-                              return Theme(
-                                data: Theme.of(context).copyWith(
-                                  colorScheme:
-                                      const ColorScheme.light(
-                                    primary: primaryColor,
-                                  ),
-                                ),
-                                child: child!,
-                              );
-                            },
-                          );
-
-                          if (selected != null) {
-                            setDialogState(() {
-                              dialogStartDate = selected;
-                            });
-                          }
-                        },
-                        child: Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.all(14),
-                          decoration: BoxDecoration(
-                            border: Border.all(
-                              color: Colors.grey.shade300,
-                            ),
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: Row(
-                            children: [
-                              const Icon(
-                                Icons.date_range_outlined,
-                                color: primaryColor,
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Text(
-                                  _formatDisplayDate(dialogStartDate),
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                              ),
-                              const Icon(
-                                Icons.keyboard_arrow_down,
-                                color: Colors.grey,
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-
-                      const SizedBox(height: 20),
-
-                      _dialogSectionTitle('Learning Mode'),
-
-                      const SizedBox(height: 9),
-
-                      DropdownButtonFormField<String>(
-                        value: dialogLearningMode,
-                        isExpanded: true,
-                        decoration: _inputDecoration(
-                          'Select learning mode',
-                          Icons.access_time,
-                        ),
-                        items: const [
-                          DropdownMenuItem(
-                            value: 'SpecificTime',
-                            child: Text('Specific Time'),
-                          ),
-                          DropdownMenuItem(
-                            value: 'FullTime',
-                            child: Text('Full Time'),
-                          ),
-                        ],
-                        onChanged: (value) {
-                          if (value == null) return;
-
-                          setDialogState(() {
-                            dialogLearningMode = value;
-                          });
-                        },
-                      ),
-
-                      if (dialogLearningMode == 'SpecificTime') ...[
-                        const SizedBox(height: 12),
-
-                        TextField(
-                          controller: learningDurationDialog,
-                          keyboardType: TextInputType.number,
-                          decoration: _inputDecoration(
-                            'Learning duration',
-                            Icons.timelapse,
-                          ),
-                        ),
-
-                        const SizedBox(height: 12),
-
-                        DropdownButtonFormField<String>(
-                          value: dialogDurationUnit,
-                          isExpanded: true,
-                          decoration: _inputDecoration(
-                            'Duration unit',
-                            Icons.schedule,
-                          ),
-                          items: const [
-                            DropdownMenuItem(
-                              value: 'Days',
-                              child: Text('Days'),
-                            ),
-                            DropdownMenuItem(
-                              value: 'Weeks',
-                              child: Text('Weeks'),
-                            ),
-                            DropdownMenuItem(
-                              value: 'Months',
-                              child: Text('Months'),
-                            ),
-                          ],
-                          onChanged: (value) {
-                            if (value == null) return;
-
-                            setDialogState(() {
-                              dialogDurationUnit = value;
-                            });
-                          },
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              ),
-              actionsPadding: const EdgeInsets.fromLTRB(
-                18,
-                0,
-                18,
-                16,
-              ),
-              actions: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton(
-                        onPressed: isSubmitting
-                            ? null
-                            : () {
-                                Navigator.pop(dialogContext);
-                              },
-                        style: OutlinedButton.styleFrom(
-                          minimumSize: const Size(0, 48),
-                          foregroundColor: Colors.black54,
-                          side: BorderSide(
-                            color: Colors.grey.shade300,
-                          ),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                        ),
-                        child: const Text('Cancel'),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: ElevatedButton(
-                        onPressed: isSubmitting
-                            ? null
-                            : () async {
-                                // Save the selected dialog values.
-                                learningMode = dialogLearningMode;
-                                learningDurationUnit =
-                                    dialogDurationUnit;
-                                planType = dialogPlanType;
-                                startDate = dialogStartDate;
-
-                                if (learningMode == 'SpecificTime') {
-                                  learningDurationController.text =
-                                      learningDurationDialog.text.trim();
-                                } else {
-                                  learningDurationController.clear();
-                                }
-
-                                if (planType == 'Accelerated') {
-                                  acceleratedWeeksController.text =
-                                      acceleratedWeeksDialog.text.trim();
-
-                                  classesPerWeekController.text =
-                                      classesDialog.text.trim();
-                                } else {
-                                  acceleratedWeeksController.clear();
-                                  classesPerWeekController.clear();
-                                }
-
-                                Navigator.pop(dialogContext);
-
-                                await bookClassRequest();
-                              },
-                        style: _primaryButtonStyle(),
-                        child: const Text('Send Request'),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            );
-          },
-        );
-      },
-    ).then((_) {
-      learningDurationDialog.dispose();
-      acceleratedWeeksDialog.dispose();
-      classesDialog.dispose();
-    });
-  }
 
   // ============================================================
   // DIALOG HELPERS
@@ -1661,7 +1647,14 @@ class _StudentFindTutorState extends State<StudentFindTutor> {
                       .map((item) {
                     final position = item.key + 1;
                     final tutorId = item.value.key;
-                    final slot = item.value.value;
+                    final slots = item.value.value;
+
+                    final String slotsText = slots
+                        .map(
+                          (slot) =>
+                              '${slot['day']} ${slot['time']}',
+                        )
+                        .join(', ');
 
                     return Padding(
                       padding: const EdgeInsets.only(top: 4),
@@ -1670,7 +1663,7 @@ class _StudentFindTutorState extends State<StudentFindTutor> {
                           Expanded(
                             child: Text(
                               '#$position  ${_getTutorNameById(tutorId)} | '
-                              '${slot['day']} ${slot['time']}',
+                              '$slotsText',
                               style: const TextStyle(
                                 fontSize: 11,
                                 color: darkPrimaryColor,
@@ -1889,15 +1882,20 @@ class _StudentFindTutorState extends State<StudentFindTutor> {
     final isSelected =
         tutorId != null && selectedSlots.containsKey(tutorId);
 
-    final selectedSlot =
+    final selectedSlotsOfTutor =
         isSelected ? selectedSlots[tutorId] : null;
 
     final teachers = _getPreviousTeachers(tutor);
     final languages = _getProgrammingLanguages(tutor);
     final labCompleted = _getLabCompleted(tutor);
 
+    // NOTE: no "tutorId!" and no "tutorId == null" here —
+    // the analyzer promotes tutorId through the isSelected
+    // boolean, so both would be flagged. indexWhere()
+    // compares safely under every analyzer version and
+    // keeps the badge null unless the tutor is selected.
     final selectionNumber = isSelected
-        ? selectedSlots.keys.toList().indexOf(tutorId!) + 1
+        ? selectedSlots.keys.toList().indexWhere((id) => id == tutorId) + 1
         : null;
 
     return Container(
@@ -2003,11 +2001,14 @@ class _StudentFindTutorState extends State<StudentFindTutor> {
             ],
           ),
 
-          if (isSelected && selectedSlot != null) ...[
+          if (isSelected &&
+              selectedSlotsOfTutor != null &&
+              selectedSlotsOfTutor.isNotEmpty) ...[
             const SizedBox(height: 10),
             _statusLabel(
-              'Selected: ${selectedSlot['day']} ${selectedSlot['time']} '
-              '— queue position $selectionNumber',
+              'Selected: '
+              '${selectedSlotsOfTutor.map((slot) => '${slot['day']} ${slot['time']}').join(', ')}'
+              ' — queue position $selectionNumber',
               Icons.check_circle,
               Colors.green,
             ),

@@ -1,3 +1,4 @@
+
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -13,6 +14,7 @@ class TutorCourseMarkAsDone extends StatefulWidget {
 
 class _TutorCourseMarkAsDoneState
     extends State<TutorCourseMarkAsDone> {
+
   // =========================================================
   // COLORS
   // =========================================================
@@ -36,29 +38,61 @@ class _TutorCourseMarkAsDoneState
   }
 
   // =========================================================
-  // HELPER: SAFE JSON DECODING
+  // SAFE JSON DECODING
   // =========================================================
 
   dynamic _decodeResponse(String body) {
     try {
       return jsonDecode(body);
     } catch (_) {
-      return null;
+      return body;
     }
   }
 
   // =========================================================
-  // HELPER: GET API ERROR MESSAGE
+  // GET API MESSAGE
   // =========================================================
 
-  String _getErrorMessage(dynamic decoded, String fallback) {
+  String _getErrorMessage(
+    dynamic decoded,
+    String fallback,
+  ) {
     if (decoded is Map) {
-      return decoded['message']?.toString() ??
-          decoded['error']?.toString() ??
-          fallback;
+      final message =
+          decoded['message'] ??
+          decoded['Message'] ??
+          decoded['error'] ??
+          decoded['title'];
+
+      if (message != null &&
+          message.toString().trim().isNotEmpty) {
+        return message.toString();
+      }
+
+      // Handle ASP.NET validation response.
+      final errors = decoded['errors'];
+
+      if (errors is Map) {
+        final messages = <String>[];
+
+        for (final value in errors.values) {
+          if (value is List) {
+            messages.addAll(
+              value.map((e) => e.toString()),
+            );
+          } else {
+            messages.add(value.toString());
+          }
+        }
+
+        if (messages.isNotEmpty) {
+          return messages.join('\n');
+        }
+      }
     }
 
-    if (decoded is String && decoded.isNotEmpty) {
+    if (decoded is String &&
+        decoded.trim().isNotEmpty) {
       return decoded;
     }
 
@@ -66,7 +100,7 @@ class _TutorCourseMarkAsDoneState
   }
 
   // =========================================================
-  // HELPER: GET INTEGER SAFELY
+  // GET INTEGER SAFELY
   // =========================================================
 
   int _getInt(dynamic value) {
@@ -77,17 +111,33 @@ class _TutorCourseMarkAsDoneState
   }
 
   // =========================================================
-  // HELPER: GET STRING SAFELY
+  // GET DECIMAL SAFELY
   // =========================================================
 
-  String _getString(dynamic value, [String fallback = '']) {
+  double _getDouble(dynamic value) {
+    if (value is num) return value.toDouble();
+
+    return double.tryParse(
+          value?.toString() ?? '',
+        ) ??
+        0.0;
+  }
+
+  // =========================================================
+  // GET STRING SAFELY
+  // =========================================================
+
+  String _getString(
+    dynamic value, [
+    String fallback = '',
+  ]) {
     if (value == null) return fallback;
 
     return value.toString();
   }
 
   // =========================================================
-  // HELPER: GET BOOLEAN SAFELY
+  // GET BOOLEAN SAFELY
   // =========================================================
 
   bool _getBool(dynamic value) {
@@ -99,6 +149,9 @@ class _TutorCourseMarkAsDoneState
 
   // =========================================================
   // FETCH COURSES API
+  //
+  // GET:
+  // /api/Tutor/my-courses-for-mark-as-done
   // =========================================================
 
   Future<void> fetchCoursesForMarkDone() async {
@@ -113,19 +166,29 @@ class _TutorCourseMarkAsDoneState
         "/api/Tutor/my-courses-for-mark-as-done",
       );
 
+      debugPrint(
+        "COURSES STATUS: ${response.statusCode}",
+      );
+
+      debugPrint(
+        "COURSES RESPONSE: ${response.body}",
+      );
+
       if (!mounted) return;
 
       if (response.statusCode == 200) {
-        final decoded = _decodeResponse(response.body);
+        final decoded = _decodeResponse(
+          utf8.decode(response.bodyBytes),
+        );
 
         List<dynamic> result = [];
 
         if (decoded is List) {
           result = decoded;
         } else if (decoded is Map) {
-          // Supports APIs returning { data: [...] }
-          // or { courses: [...] }.
-          final data = decoded['data'] ?? decoded['courses'];
+          final data =
+              decoded['data'] ??
+              decoded['courses'];
 
           if (data is List) {
             result = data;
@@ -136,28 +199,26 @@ class _TutorCourseMarkAsDoneState
           coursesList = result;
         });
       } else {
-        final decoded = _decodeResponse(response.body);
+        final decoded = _decodeResponse(
+          utf8.decode(response.bodyBytes),
+        );
 
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              _getErrorMessage(
-                decoded,
-                "Failed to load courses (${response.statusCode})",
-              ),
-            ),
-            backgroundColor: Colors.red,
+        _showMessage(
+          _getErrorMessage(
+            decoded,
+            "Failed to load courses (${response.statusCode}).",
           ),
+          isError: true,
         );
       }
     } catch (e) {
+      debugPrint("FETCH COURSES ERROR: $e");
+
       if (!mounted) return;
 
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text("Error loading courses: $e"),
-          backgroundColor: Colors.red,
-        ),
+      _showMessage(
+        "Error loading courses: $e",
+        isError: true,
       );
     } finally {
       if (mounted) {
@@ -169,7 +230,7 @@ class _TutorCourseMarkAsDoneState
   }
 
   // =========================================================
-  // GET STUDENT ID AND COURSE ID
+  // GET STUDENT ID
   // =========================================================
 
   int _getStudentId(Map item) {
@@ -179,6 +240,10 @@ class _TutorCourseMarkAsDoneState
           item['StudentId'],
     );
   }
+
+  // =========================================================
+  // GET COURSE ID
+  // =========================================================
 
   int _getCourseId(Map item) {
     return _getInt(
@@ -197,23 +262,28 @@ class _TutorCourseMarkAsDoneState
     int courseId,
     String courseName,
   ) async {
+    if (isSubmitting) return;
+
     final TextEditingController gradeController =
         TextEditingController();
 
     final String? grade = await showDialog<String>(
       context: context,
-      barrierDismissible: !isSubmitting,
+      barrierDismissible: true,
       builder: (dialogContext) {
         return AlertDialog(
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
+            borderRadius: BorderRadius.circular(18),
           ),
+
           title: const Text(
             "Finalize Course",
             style: TextStyle(
               fontWeight: FontWeight.bold,
+              fontSize: 19,
             ),
           ),
+
           content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -226,7 +296,7 @@ class _TutorCourseMarkAsDoneState
                 ),
               ),
 
-              const SizedBox(height: 12),
+              const SizedBox(height: 14),
 
               const Text(
                 "Enter the student's final grade.",
@@ -236,14 +306,17 @@ class _TutorCourseMarkAsDoneState
                 ),
               ),
 
-              const SizedBox(height: 8),
+              const SizedBox(height: 10),
 
               TextField(
                 controller: gradeController,
-                textCapitalization: TextCapitalization.characters,
+                textCapitalization:
+                    TextCapitalization.characters,
                 decoration: InputDecoration(
                   hintText: "Example: A, B, A+",
-                  prefixIcon: const Icon(Icons.grade_outlined),
+                  prefixIcon: const Icon(
+                    Icons.grade_outlined,
+                  ),
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(10),
                   ),
@@ -257,29 +330,31 @@ class _TutorCourseMarkAsDoneState
                 ),
               ),
 
-              const SizedBox(height: 12),
+              const SizedBox(height: 14),
 
               Container(
-                padding: const EdgeInsets.all(10),
+                padding: const EdgeInsets.all(11),
                 decoration: BoxDecoration(
                   color: Colors.orange.shade50,
                   borderRadius: BorderRadius.circular(10),
                 ),
                 child: const Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                  crossAxisAlignment:
+                      CrossAxisAlignment.start,
                   children: [
                     Icon(
                       Icons.info_outline,
                       color: Colors.orange,
-                      size: 18,
+                      size: 19,
                     ),
                     SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        "You can only finalize the course after all required classes have been completed.",
+                        "The course can only be finalized after all required classes have been completed.",
                         style: TextStyle(
                           fontSize: 12,
                           color: Colors.black87,
+                          height: 1.4,
                         ),
                       ),
                     ),
@@ -288,6 +363,7 @@ class _TutorCourseMarkAsDoneState
               ),
             ],
           ),
+
           actions: [
             TextButton(
               onPressed: () {
@@ -295,7 +371,9 @@ class _TutorCourseMarkAsDoneState
               },
               child: const Text(
                 "Cancel",
-                style: TextStyle(color: Colors.grey),
+                style: TextStyle(
+                  color: Colors.grey,
+                ),
               ),
             ),
 
@@ -304,7 +382,7 @@ class _TutorCourseMarkAsDoneState
                 backgroundColor: primaryColor,
                 elevation: 0,
                 shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(8),
+                  borderRadius: BorderRadius.circular(9),
                 ),
               ),
               onPressed: () {
@@ -315,7 +393,10 @@ class _TutorCourseMarkAsDoneState
               },
               child: const Text(
                 "Finalize Course",
-                style: TextStyle(color: Colors.white),
+                style: TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.bold,
+                ),
               ),
             ),
           ],
@@ -336,6 +417,16 @@ class _TutorCourseMarkAsDoneState
 
   // =========================================================
   // MARK COURSE DONE API
+  //
+  // POST:
+  // /api/Tutor/mark-course-done
+  //
+  // BODY:
+  // {
+  //   "studentId": 1,
+  //   "courseId": 1,
+  //   "grade": "A"
+  // }
   // =========================================================
 
   Future<void> markCourseDone(
@@ -360,52 +451,109 @@ class _TutorCourseMarkAsDoneState
     });
 
     try {
-      // IMPORTANT:
-      // These parameter names match your backend
-      // MarkCourseDoneRequest properties.
+      final requestBody = {
+        "studentId": studentId,
+        "courseId": courseId,
+        "grade": grade.trim().toUpperCase(),
+      };
+
+      debugPrint(
+        "MARK COURSE DONE REQUEST: $requestBody",
+      );
 
       final response = await ApiClient.post(
         "/api/Tutor/mark-course-done",
-        {
-          "studentId": studentId,
-          "courseId": courseId,
-          "grade": grade,
-        },
+        requestBody,
+      );
+
+      debugPrint(
+        "MARK COURSE DONE STATUS: ${response.statusCode}",
+      );
+
+      debugPrint(
+        "MARK COURSE DONE RESPONSE: ${response.body}",
       );
 
       if (!mounted) return;
 
-      final decoded = _decodeResponse(response.body);
+      final decoded = _decodeResponse(
+        utf8.decode(response.bodyBytes),
+      );
+
+      // =====================================================
+      // SUCCESS RESPONSE
+      // =====================================================
 
       if (response.statusCode == 200) {
-        final String message = _getErrorMessage(
+        final message = _getErrorMessage(
           decoded,
           "Course finalized successfully.",
         );
 
-        // Close any previous state and refresh courses.
-        _showMessage(
-          message,
-          isError: false,
+        // Get fee calculation from backend.
+        final Map result = decoded is Map
+            ? decoded
+            : {};
+
+        final double totalHours = _getDouble(
+          result['totalHours'] ??
+              result['total_hours'],
         );
 
-        await fetchCoursesForMarkDone();
-      } else {
-        // Backend validation errors are displayed directly.
-        // This includes incomplete classes, missing hourly rate,
-        // invalid course plan, and other backend validations.
+        final double hourlyRate = _getDouble(
+          result['hourlyRate'] ??
+              result['hourly_rate'],
+        );
 
-        final String message = _getErrorMessage(
+        final double totalFee = _getDouble(
+          result['totalFee'] ??
+              result['total_fee'],
+        );
+
+        final int completedClasses = _getInt(
+          result['completed_classes'] ??
+              result['completedClasses'],
+        );
+
+        final int totalClasses = _getInt(
+          result['total_classes'] ??
+              result['totalClasses'],
+        );
+
+        // Refresh course list after successful completion.
+        await fetchCoursesForMarkDone();
+
+        if (!mounted) return;
+
+        // Display successful completion details.
+        await _showCompletionResult(
+          message: message,
+          completedClasses: completedClasses,
+          totalClasses: totalClasses,
+          totalHours: totalHours,
+          hourlyRate: hourlyRate,
+          totalFee: totalFee,
+        );
+      }
+
+      // =====================================================
+      // BACKEND VALIDATION ERRORS
+      // =====================================================
+
+      else {
+        final message = _getErrorMessage(
           decoded,
           "Failed to finalize course (${response.statusCode}).",
         );
 
-        _showMessage(
+        _showBackendValidationError(
           message,
-          isError: true,
+          decoded,
         );
       }
     } catch (e) {
+      debugPrint("MARK COURSE DONE ERROR: $e");
+
       if (!mounted) return;
 
       _showMessage(
@@ -422,23 +570,249 @@ class _TutorCourseMarkAsDoneState
   }
 
   // =========================================================
+  // BACKEND VALIDATION ERROR DETAILS
+  // =========================================================
+
+  void _showBackendValidationError(
+    String message,
+    dynamic decoded,
+  ) {
+    String details = message;
+
+    if (decoded is Map) {
+      final int completed = _getInt(
+        decoded['completed_classes'],
+      );
+
+      final int required = _getInt(
+        decoded['required_classes'],
+      );
+
+      final int remaining = _getInt(
+        decoded['remaining_classes'],
+      );
+
+      final String planStatus = _getString(
+        decoded['plan_status'],
+      );
+
+      if (decoded.containsKey('remaining_classes')) {
+        details +=
+            "\n\nCompleted Classes: $completed"
+            "\nRequired Classes: $required"
+            "\nRemaining Classes: $remaining";
+      } else if (decoded.containsKey('plan_status')) {
+        details += "\n\nPlan Status: $planStatus";
+      }
+    }
+
+    _showMessage(
+      details,
+      isError: true,
+      duration: 6,
+    );
+  }
+
+  // =========================================================
+  // SUCCESS RESULT DIALOG
+  // =========================================================
+
+  Future<void> _showCompletionResult({
+    required String message,
+    required int completedClasses,
+    required int totalClasses,
+    required double totalHours,
+    required double hourlyRate,
+    required double totalFee,
+  }) async {
+    if (!mounted) return;
+
+    await showDialog(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+          ),
+
+          title: Row(
+            children: [
+              Icon(
+                Icons.check_circle,
+                color: primaryColor,
+                size: 27,
+              ),
+              const SizedBox(width: 9),
+              const Expanded(
+                child: Text(
+                  "Course Finalized",
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+            ],
+          ),
+
+          content: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  message,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    height: 1.5,
+                  ),
+                ),
+
+                const SizedBox(height: 18),
+
+                _resultRow(
+                  "Completed Classes",
+                  totalClasses > 0
+                      ? "$completedClasses / $totalClasses"
+                      : "$completedClasses",
+                ),
+
+                const Divider(height: 20),
+
+                _resultRow(
+                  "Total Teaching Hours",
+                  "${totalHours.toStringAsFixed(2)} hours",
+                ),
+
+                const Divider(height: 20),
+
+                _resultRow(
+                  "Hourly Rate",
+                  "Rs. ${hourlyRate.toStringAsFixed(2)}",
+                ),
+
+                const Divider(height: 20),
+
+                _resultRow(
+                  "Total Course Fee",
+                  "Rs. ${totalFee.toStringAsFixed(2)}",
+                  isHighlighted: true,
+                ),
+
+                const SizedBox(height: 14),
+
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.teal.shade50,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: const Row(
+                    children: [
+                      Icon(
+                        Icons.verified_rounded,
+                        color: Color(0xFF00695C),
+                        size: 19,
+                      ),
+                      SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          "Your course has been successfully completed.",
+                          style: TextStyle(
+                            color: Color(0xFF00695C),
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+          actions: [
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: primaryColor,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+              onPressed: () {
+                Navigator.pop(dialogContext);
+              },
+              child: const Text("Done"),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  // =========================================================
+  // RESULT ROW
+  // =========================================================
+
+  Widget _resultRow(
+    String title,
+    String value, {
+    bool isHighlighted = false,
+  }) {
+    return Row(
+      children: [
+        Expanded(
+          child: Text(
+            title,
+            style: TextStyle(
+              fontSize: 12,
+              color: Colors.grey.shade600,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Flexible(
+          child: Text(
+            value,
+            textAlign: TextAlign.end,
+            style: TextStyle(
+              fontSize: 13,
+              color: isHighlighted
+                  ? primaryColor
+                  : Colors.black87,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  // =========================================================
   // SHOW MESSAGE
   // =========================================================
 
   void _showMessage(
     String message, {
     required bool isError,
+    int duration = 4,
   }) {
     if (!mounted) return;
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message),
-        backgroundColor: isError ? Colors.red : Colors.green,
-        behavior: SnackBarBehavior.floating,
-        duration: const Duration(seconds: 4),
-      ),
-    );
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message),
+          backgroundColor:
+              isError ? Colors.red.shade700 : Colors.green,
+          behavior: SnackBarBehavior.floating,
+          duration: Duration(seconds: duration),
+        ),
+      );
   }
 
   // =========================================================
@@ -455,6 +829,30 @@ class _TutorCourseMarkAsDoneState
     }
 
     return parts[0][0].toUpperCase();
+  }
+
+  // =========================================================
+  // FORMAT DATE
+  // =========================================================
+
+  String _formatDate(String value) {
+    if (value.isEmpty || value == "null") {
+      return "";
+    }
+
+    try {
+      final date = DateTime.parse(
+        value.length >= 10
+            ? value.substring(0, 10)
+            : value,
+      );
+
+      return "${date.day.toString().padLeft(2, '0')}/"
+          "${date.month.toString().padLeft(2, '0')}/"
+          "${date.year}";
+    } catch (_) {
+      return value;
+    }
   }
 
   // =========================================================
@@ -492,7 +890,8 @@ class _TutorCourseMarkAsDoneState
     );
 
     final String grade = _getString(
-      item['grade'] ?? item['Grade'],
+      item['grade'] ??
+          item['Grade'],
     );
 
     final String completedDate = _getString(
@@ -502,9 +901,7 @@ class _TutorCourseMarkAsDoneState
     );
 
     final String formattedDate =
-        completedDate.isNotEmpty && completedDate != "null"
-            ? completedDate.split('T')[0]
-            : '';
+        _formatDate(completedDate);
 
     return Container(
       margin: const EdgeInsets.only(bottom: 16),
@@ -517,12 +914,13 @@ class _TutorCourseMarkAsDoneState
         ),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.03),
-            blurRadius: 8,
-            offset: const Offset(0, 2),
+            color: Colors.black.withOpacity(0.035),
+            blurRadius: 9,
+            offset: const Offset(0, 3),
           ),
         ],
       ),
+
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -531,8 +929,8 @@ class _TutorCourseMarkAsDoneState
           Row(
             children: [
               Container(
-                height: 45,
-                width: 45,
+                height: 46,
+                width: 46,
                 decoration: BoxDecoration(
                   color: Colors.indigo.shade50,
                   borderRadius: BorderRadius.circular(25),
@@ -553,10 +951,13 @@ class _TutorCourseMarkAsDoneState
 
               Expanded(
                 child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                  crossAxisAlignment:
+                      CrossAxisAlignment.start,
                   children: [
                     Text(
                       studentName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.bold,
@@ -573,15 +974,16 @@ class _TutorCourseMarkAsDoneState
                           size: 14,
                           color: Colors.grey.shade600,
                         ),
-                        const SizedBox(width: 4),
+                        const SizedBox(width: 5),
                         Expanded(
                           child: Text(
                             courseName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               fontSize: 12,
                               color: Colors.grey.shade600,
                             ),
-                            overflow: TextOverflow.ellipsis,
                           ),
                         ),
                       ],
@@ -599,8 +1001,9 @@ class _TutorCourseMarkAsDoneState
           // COMPLETED COURSE DETAILS
 
           if (isCompleted &&
-              (grade.isNotEmpty || formattedDate.isNotEmpty)) ...[
-            const SizedBox(height: 12),
+              (grade.isNotEmpty ||
+                  formattedDate.isNotEmpty)) ...[
+            const SizedBox(height: 13),
 
             Wrap(
               spacing: 8,
@@ -626,7 +1029,7 @@ class _TutorCourseMarkAsDoneState
           ],
 
           const Padding(
-            padding: EdgeInsets.symmetric(vertical: 12),
+            padding: EdgeInsets.symmetric(vertical: 13),
             child: Divider(height: 1),
           ),
 
@@ -637,7 +1040,7 @@ class _TutorCourseMarkAsDoneState
             child: isCompleted
                 ? Container(
                     padding: const EdgeInsets.symmetric(
-                      vertical: 12,
+                      vertical: 13,
                     ),
                     decoration: BoxDecoration(
                       color: Colors.teal.shade50,
@@ -647,14 +1050,15 @@ class _TutorCourseMarkAsDoneState
                       ),
                     ),
                     child: const Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
+                      mainAxisAlignment:
+                          MainAxisAlignment.center,
                       children: [
                         Icon(
                           Icons.check_circle_outline,
                           color: Color(0xFF00695C),
-                          size: 16,
+                          size: 17,
                         ),
-                        SizedBox(width: 6),
+                        SizedBox(width: 7),
                         Flexible(
                           child: Text(
                             "Course Completed Successfully",
@@ -671,9 +1075,11 @@ class _TutorCourseMarkAsDoneState
                 : ElevatedButton(
                     style: ElevatedButton.styleFrom(
                       backgroundColor: primaryColor,
+                      disabledBackgroundColor:
+                          Colors.grey.shade400,
                       elevation: 0,
                       padding: const EdgeInsets.symmetric(
-                        vertical: 12,
+                        vertical: 13,
                       ),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(10),
@@ -690,25 +1096,35 @@ class _TutorCourseMarkAsDoneState
                               courseName,
                             ),
 
-                    child: const Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(
-                          Icons.check,
-                          color: Colors.white,
-                          size: 16,
-                        ),
-                        SizedBox(width: 6),
-                        Text(
-                          "Complete Course",
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontWeight: FontWeight.bold,
-                            fontSize: 13,
+                    child: isSubmitting
+                        ? const SizedBox(
+                            height: 19,
+                            width: 19,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : const Row(
+                            mainAxisAlignment:
+                                MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                Icons.check,
+                                color: Colors.white,
+                                size: 17,
+                              ),
+                              SizedBox(width: 7),
+                              Text(
+                                "Complete Course",
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 13,
+                                ),
+                              ),
+                            ],
                           ),
-                        ),
-                      ],
-                    ),
                   ),
           ),
         ],
@@ -721,13 +1137,14 @@ class _TutorCourseMarkAsDoneState
   // =========================================================
 
   Widget _buildStatusBadge(bool isCompleted) {
-    final Color color =
-        isCompleted ? const Color(0xFF00695C) : Colors.orange;
+    final Color color = isCompleted
+        ? const Color(0xFF00695C)
+        : Colors.orange;
 
     return Container(
       padding: const EdgeInsets.symmetric(
         horizontal: 10,
-        vertical: 5,
+        vertical: 6,
       ),
       decoration: BoxDecoration(
         color: isCompleted
@@ -772,7 +1189,7 @@ class _TutorCourseMarkAsDoneState
     return Container(
       padding: const EdgeInsets.symmetric(
         horizontal: 10,
-        vertical: 5,
+        vertical: 6,
       ),
       decoration: BoxDecoration(
         color: background,
@@ -786,7 +1203,7 @@ class _TutorCourseMarkAsDoneState
             size: 14,
             color: foreground,
           ),
-          const SizedBox(width: 4),
+          const SizedBox(width: 5),
           Text(
             text,
             style: TextStyle(
@@ -796,6 +1213,54 @@ class _TutorCourseMarkAsDoneState
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  // =========================================================
+  // EMPTY STATE
+  // =========================================================
+
+  Widget _buildEmptyState() {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: 25,
+          vertical: 35,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.menu_book_outlined,
+              size: 60,
+              color: Colors.grey.shade400,
+            ),
+
+            const SizedBox(height: 14),
+
+            Text(
+              "No courses found",
+              style: TextStyle(
+                fontSize: 16,
+                color: Colors.grey.shade700,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+
+            const SizedBox(height: 13),
+
+            ElevatedButton.icon(
+              onPressed: fetchCoursesForMarkDone,
+              icon: const Icon(Icons.refresh),
+              label: const Text("Refresh"),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: primaryColor,
+                foregroundColor: Colors.white,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -820,7 +1285,9 @@ class _TutorCourseMarkAsDoneState
             color: Colors.black87,
             size: 20,
           ),
-          onPressed: () => Navigator.pop(context),
+          onPressed: () {
+            Navigator.pop(context);
+          },
         ),
 
         title: Row(
@@ -897,39 +1364,18 @@ class _TutorCourseMarkAsDoneState
                       ),
                     )
                   : coursesList.isEmpty
-                      ? Center(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
+                      ? RefreshIndicator(
+                          color: primaryColor,
+                          onRefresh: fetchCoursesForMarkDone,
+                          child: ListView(
+                            physics:
+                                const AlwaysScrollableScrollPhysics(),
                             children: [
-                              Icon(
-                                Icons.menu_book_outlined,
-                                size: 55,
-                                color: Colors.grey.shade400,
-                              ),
-
-                              const SizedBox(height: 12),
-
-                              Text(
-                                "No courses found",
-                                style: TextStyle(
-                                  fontSize: 15,
-                                  color: Colors.grey.shade600,
-                                ),
-                              ),
-
-                              const SizedBox(height: 12),
-
-                              ElevatedButton.icon(
-                                onPressed:
-                                    fetchCoursesForMarkDone,
-                                icon: const Icon(
-                                  Icons.refresh,
-                                ),
-                                label: const Text("Refresh"),
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: primaryColor,
-                                  foregroundColor: Colors.white,
-                                ),
+                              SizedBox(
+                                height:
+                                    MediaQuery.of(context).size.height *
+                                        0.40,
+                                child: _buildEmptyState(),
                               ),
                             ],
                           ),
@@ -938,6 +1384,8 @@ class _TutorCourseMarkAsDoneState
                           color: primaryColor,
                           onRefresh: fetchCoursesForMarkDone,
                           child: ListView.builder(
+                            physics:
+                                const AlwaysScrollableScrollPhysics(),
                             padding: const EdgeInsets.symmetric(
                               horizontal: 16,
                               vertical: 4,

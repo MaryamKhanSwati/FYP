@@ -552,6 +552,11 @@ class _TutorAllClassesState extends State<TutorAllClasses> {
   // OPEN AVAILABLE SLOT BOTTOM SHEET
   // ============================================================
 
+  
+  // ============================================================
+  // OPEN AVAILABLE SLOT BOTTOM SHEET - FIXED
+  // ============================================================
+
   Future<void> openAvailableSlots({
     required TutorClassModel item,
     required String requestType,
@@ -560,528 +565,582 @@ class _TutorAllClassesState extends State<TutorAllClasses> {
 
     setProcessing(item.requestId, true);
 
-    final future = fetchAvailableSlots(
-      requestId: item.requestId,
-      requestType: requestType,
-    );
+    try {
+      final future = fetchAvailableSlots(
+        requestId: item.requestId,
+        requestType: requestType,
+      );
 
-    if (!mounted) {
-      setProcessing(item.requestId, false);
-      return;
-    }
+      if (!mounted) return;
 
-    await showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (sheetContext) {
-        return StatefulBuilder(
-          builder: (sheetContext, setSheetState) {
-            AvailableTutorSlot? selectedSlot;
-            bool submitting = false;
+      // IMPORTANT:
+      // Keep these variables OUTSIDE StatefulBuilder.
+      // Otherwise, they reset whenever the sheet rebuilds.
 
-            return FutureBuilder<List<AvailableTutorSlot>>(
-              future: future,
-              builder: (context, snapshot) {
-                final isReschedule =
-                    requestType.toLowerCase() == "reschedule";
+      AvailableTutorSlot? selectedSlot;
+      bool submitting = false;
 
-                final Color actionColor = isReschedule
-                    ? const Color(0xFF3979D6)
-                    : const Color(0xFF8956C9);
+      await showModalBottomSheet(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: Colors.transparent,
+        builder: (sheetContext) {
+          return StatefulBuilder(
+            builder: (sheetContext, setSheetState) {
+              return FutureBuilder<List<AvailableTutorSlot>>(
+                future: future,
+                builder: (context, snapshot) {
+                  final isReschedule =
+                      requestType.toLowerCase() == "reschedule";
 
-                return Container(
-                  height: MediaQuery.of(context).size.height * .78,
-                  decoration: const BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.vertical(
-                      top: Radius.circular(28),
+                  final Color actionColor = isReschedule
+                      ? const Color(0xFF3979D6)
+                      : const Color(0xFF8956C9);
+
+                  return Container(
+                    height: MediaQuery.of(context).size.height * .78,
+                    decoration: const BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.vertical(
+                        top: Radius.circular(28),
+                      ),
                     ),
-                  ),
-                  child: Column(
-                    children: [
-                      // DRAG HANDLE
+                    child: Column(
+                      children: [
+                        const SizedBox(height: 12),
 
-                      const SizedBox(height: 12),
+                        // DRAG HANDLE
 
-                      Container(
-                        height: 5,
-                        width: 45,
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFDDE4E5),
-                          borderRadius: BorderRadius.circular(20),
-                        ),
-                      ),
-
-                      // HEADER
-
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(
-                          22,
-                          22,
-                          18,
-                          18,
-                        ),
-                        child: Row(
-                          children: [
-                            Container(
-                              height: 48,
-                              width: 48,
-                              decoration: BoxDecoration(
-                                color: actionColor.withOpacity(.10),
-                                borderRadius: BorderRadius.circular(15),
-                              ),
-                              child: Icon(
-                                isReschedule
-                                    ? Icons.event_repeat_rounded
-                                    : Icons.schedule_rounded,
-                                color: actionColor,
-                                size: 25,
-                              ),
-                            ),
-
-                            const SizedBox(width: 13),
-
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment:
-                                    CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    isReschedule
-                                        ? "Re-Schedule Class"
-                                        : "Pre-Schedule Class",
-                                    style: TextStyle(
-                                      color: textColor,
-                                      fontSize: 19,
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 5),
-                                  Text(
-                                    "Select an available date and time",
-                                    style: TextStyle(
-                                      color: secondaryText,
-                                      fontSize: 12,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-
-                            IconButton(
-                              onPressed: () {
-                                Navigator.pop(sheetContext);
-                              },
-                              icon: const Icon(Icons.close_rounded),
-                              color: secondaryText,
-                            ),
-                          ],
-                        ),
-                      ),
-
-                      const Divider(
-                        height: 1,
-                        color: Color(0xFFEDF0F1),
-                      ),
-
-                      // ORIGINAL CLASS INFORMATION
-
-                      Padding(
-                        padding: const EdgeInsets.all(18),
-                        child: Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.all(15),
+                        Container(
+                          height: 5,
+                          width: 45,
                           decoration: BoxDecoration(
-                            color: backgroundColor,
-                            borderRadius: BorderRadius.circular(15),
-                            border: Border.all(
-                              color: const Color(0xFFE8EEEE),
-                            ),
+                            color: const Color(0xFFDDE4E5),
+                            borderRadius: BorderRadius.circular(20),
                           ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
+                        ),
+
+                        // HEADER
+
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(
+                            22,
+                            22,
+                            18,
+                            18,
+                          ),
+                          child: Row(
                             children: [
-                              Text(
-                                "ORIGINAL CLASS",
-                                style: TextStyle(
-                                  color: secondaryText,
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.bold,
-                                  letterSpacing: 1,
+                              Container(
+                                height: 48,
+                                width: 48,
+                                decoration: BoxDecoration(
+                                  color: actionColor.withOpacity(.10),
+                                  borderRadius: BorderRadius.circular(15),
+                                ),
+                                child: Icon(
+                                  isReschedule
+                                      ? Icons.event_repeat_rounded
+                                      : Icons.schedule_rounded,
+                                  color: actionColor,
+                                  size: 25,
                                 ),
                               ),
 
-                              const SizedBox(height: 11),
+                              const SizedBox(width: 13),
 
-                              Text(
-                                item.courseName,
-                                style: TextStyle(
-                                  color: textColor,
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-
-                              const SizedBox(height: 8),
-
-                              Row(
-                                children: [
-                                  const Icon(
-                                    Icons.calendar_month_rounded,
-                                    size: 15,
-                                    color: Color(0xFF849198),
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Expanded(
-                                    child: Text(
-                                      formatDate(item.classDate),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      isReschedule
+                                          ? "Re-Schedule Class"
+                                          : "Pre-Schedule Class",
+                                      style: TextStyle(
+                                        color: textColor,
+                                        fontSize: 19,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 5),
+                                    Text(
+                                      "Select an available date and time",
                                       style: TextStyle(
                                         color: secondaryText,
                                         fontSize: 12,
                                       ),
                                     ),
-                                  ),
-                                  const Icon(
-                                    Icons.access_time_rounded,
-                                    size: 15,
-                                    color: Color(0xFF849198),
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Text(
-                                    item.time,
-                                    style: TextStyle(
-                                      color: textColor,
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                ],
+                                  ],
+                                ),
+                              ),
+
+                              IconButton(
+                                onPressed: () {
+                                  Navigator.pop(sheetContext);
+                                },
+                                icon: const Icon(Icons.close_rounded),
+                                color: secondaryText,
                               ),
                             ],
                           ),
                         ),
-                      ),
 
-                      // AVAILABLE SLOTS TITLE
-
-                      Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 22,
+                        const Divider(
+                          height: 1,
+                          color: Color(0xFFEDF0F1),
                         ),
-                        child: Row(
-                          children: [
-                            Text(
-                              "AVAILABLE SLOTS",
-                              style: TextStyle(
-                                color: textColor,
-                                fontSize: 11,
-                                fontWeight: FontWeight.bold,
-                                letterSpacing: 1,
+
+                        // ORIGINAL CLASS INFORMATION
+
+                        Padding(
+                          padding: const EdgeInsets.all(18),
+                          child: Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(15),
+                            decoration: BoxDecoration(
+                              color: backgroundColor,
+                              borderRadius: BorderRadius.circular(15),
+                              border: Border.all(
+                                color: const Color(0xFFE8EEEE),
                               ),
                             ),
-
-                            const Spacer(),
-
-                            if (snapshot.hasData)
-                              Text(
-                                "${snapshot.data!.length} slots found",
-                                style: TextStyle(
-                                  color: secondaryText,
-                                  fontSize: 11,
+                            child: Column(
+                              crossAxisAlignment:
+                                  CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  "ORIGINAL CLASS",
+                                  style: TextStyle(
+                                    color: secondaryText,
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.bold,
+                                    letterSpacing: 1,
+                                  ),
                                 ),
-                              ),
-                          ],
-                        ),
-                      ),
 
-                      const SizedBox(height: 12),
+                                const SizedBox(height: 11),
 
-                      // SLOT LIST
+                                Text(
+                                  item.courseName,
+                                  style: TextStyle(
+                                    color: textColor,
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
 
-                      Expanded(
-                        child: Builder(
-                          builder: (context) {
-                            if (snapshot.connectionState ==
-                                ConnectionState.waiting) {
-                              return Center(
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
+                                const SizedBox(height: 8),
+
+                                Row(
                                   children: [
-                                    CircularProgressIndicator(
-                                      color: primaryColor,
+                                    const Icon(
+                                      Icons.calendar_month_rounded,
+                                      size: 15,
+                                      color: Color(0xFF849198),
                                     ),
-                                    const SizedBox(height: 14),
+                                    const SizedBox(width: 6),
+                                    Expanded(
+                                      child: Text(
+                                        formatDate(item.classDate),
+                                        style: TextStyle(
+                                          color: secondaryText,
+                                          fontSize: 12,
+                                        ),
+                                      ),
+                                    ),
+                                    const Icon(
+                                      Icons.access_time_rounded,
+                                      size: 15,
+                                      color: Color(0xFF849198),
+                                    ),
+                                    const SizedBox(width: 6),
                                     Text(
-                                      "Finding available slots...",
+                                      item.time,
                                       style: TextStyle(
-                                        color: secondaryText,
-                                        fontSize: 13,
+                                        color: textColor,
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
                                       ),
                                     ),
                                   ],
                                 ),
-                              );
-                            }
+                              ],
+                            ),
+                          ),
+                        ),
 
-                            if (snapshot.hasError) {
-                              return _slotEmptyState(
-                                icon: Icons.error_outline_rounded,
-                                title: "Unable to load slots",
-                                message: snapshot.error
-                                    .toString()
-                                    .replaceFirst("Exception: ", ""),
-                              );
-                            }
+                        // AVAILABLE SLOTS TITLE
 
-                            final slots = snapshot.data ?? [];
-
-                            if (slots.isEmpty) {
-                              return _slotEmptyState(
-                                icon: Icons.event_busy_rounded,
-                                title: "No Available Slots",
-                                message: isReschedule
-                                    ? "No future common slots are available for this class."
-                                    : "No previous common slots are available for this class.",
-                              );
-                            }
-
-                            return ListView.separated(
-                              padding: const EdgeInsets.fromLTRB(
-                                18,
-                                0,
-                                18,
-                                15,
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 22,
+                          ),
+                          child: Row(
+                            children: [
+                              Text(
+                                "AVAILABLE SLOTS",
+                                style: TextStyle(
+                                  color: textColor,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.bold,
+                                  letterSpacing: 1,
+                                ),
                               ),
-                              itemCount: slots.length,
-                              separatorBuilder: (_, __) =>
-                                  const SizedBox(height: 10),
-                              itemBuilder: (context, index) {
-                                final slot = slots[index];
 
-                                final isSelected =
-                                    selectedSlot != null &&
-                                    selectedSlot!.classDate ==
-                                        slot.classDate &&
-                                    selectedSlot!.time == slot.time;
+                              const Spacer(),
 
-                                return InkWell(
-                                  borderRadius: BorderRadius.circular(16),
-                                  onTap: submitting
-                                      ? null
-                                      : () {
-                                          setSheetState(() {
-                                            selectedSlot = slot;
-                                          });
-                                        },
-                                  child: AnimatedContainer(
-                                    duration: const Duration(
-                                      milliseconds: 180,
-                                    ),
-                                    padding: const EdgeInsets.all(15),
-                                    decoration: BoxDecoration(
-                                      color: isSelected
-                                          ? actionColor.withOpacity(.07)
-                                          : Colors.white,
-                                      borderRadius:
-                                          BorderRadius.circular(16),
-                                      border: Border.all(
-                                        color: isSelected
-                                            ? actionColor
-                                            : const Color(0xFFE5EBEC),
-                                        width: isSelected ? 1.6 : 1,
-                                      ),
-                                    ),
-                                    child: Row(
-                                      children: [
-                                        Container(
-                                          height: 46,
-                                          width: 46,
-                                          decoration: BoxDecoration(
-                                            color: isSelected
-                                                ? actionColor
-                                                    .withOpacity(.13)
-                                                : backgroundColor,
-                                            borderRadius:
-                                                BorderRadius.circular(13),
-                                          ),
-                                          child: Icon(
-                                            Icons.calendar_month_rounded,
-                                            color: actionColor,
-                                            size: 23,
-                                          ),
-                                        ),
-
-                                        const SizedBox(width: 13),
-
-                                        Expanded(
-                                          child: Column(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.start,
-                                            children: [
-                                              Text(
-                                                slot.day,
-                                                style: TextStyle(
-                                                  color: textColor,
-                                                  fontSize: 14,
-                                                  fontWeight:
-                                                      FontWeight.bold,
-                                                ),
-                                              ),
-                                              const SizedBox(height: 5),
-                                              Text(
-                                                formatDateTime(
-                                                  slot.classDate,
-                                                ),
-                                                style: TextStyle(
-                                                  color: secondaryText,
-                                                  fontSize: 12,
-                                                ),
-                                              ),
-                                              const SizedBox(height: 5),
-                                              Row(
-                                                children: [
-                                                  Icon(
-                                                    Icons.access_time_rounded,
-                                                    color: actionColor,
-                                                    size: 14,
-                                                  ),
-                                                  const SizedBox(width: 5),
-                                                  Text(
-                                                    slot.time,
-                                                    style: TextStyle(
-                                                      color: textColor,
-                                                      fontSize: 12,
-                                                      fontWeight:
-                                                          FontWeight.w600,
-                                                    ),
-                                                  ),
-                                                ],
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-
-                                        Icon(
-                                          isSelected
-                                              ? Icons.check_circle_rounded
-                                              : Icons
-                                                  .radio_button_unchecked,
-                                          color: isSelected
-                                              ? actionColor
-                                              : const Color(0xFFCBD3D5),
-                                          size: 23,
-                                        ),
-                                      ],
-                                    ),
+                              if (snapshot.hasData)
+                                Text(
+                                  "${snapshot.data!.length} slots found",
+                                  style: TextStyle(
+                                    color: secondaryText,
+                                    fontSize: 11,
                                   ),
-                                );
-                              },
-                            );
-                          },
+                                ),
+                            ],
+                          ),
                         ),
-                      ),
 
-                      // SUBMIT BUTTON
+                        const SizedBox(height: 12),
 
-                      Container(
-                        padding: EdgeInsets.fromLTRB(
-                          20,
-                          14,
-                          20,
-                          MediaQuery.of(context).viewInsets.bottom + 20,
-                        ),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withOpacity(.05),
-                              blurRadius: 15,
-                              offset: const Offset(0, -4),
-                            ),
-                          ],
-                        ),
-                        child: SizedBox(
-                          width: double.infinity,
-                          height: 52,
-                          child: ElevatedButton(
-                            onPressed: selectedSlot == null ||
-                                    submitting ||
-                                    !snapshot.hasData
-                                ? null
-                                : () async {
-                                    setSheetState(() {
-                                      submitting = true;
-                                    });
+                        // AVAILABLE SLOT LIST
 
-                                    final success =
-                                        await submitAvailableSlot(
-                                      item: item,
-                                      requestType: requestType,
-                                      slot: selectedSlot!,
-                                      sheetContext: sheetContext,
-                                    );
-
-                                    if (!success) {
-                                      setSheetState(() {
-                                        submitting = false;
-                                      });
-                                    }
-                                  },
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: actionColor,
-                              disabledBackgroundColor:
-                                  actionColor.withOpacity(.35),
-                              foregroundColor: Colors.white,
-                              elevation: 0,
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(14),
-                              ),
-                            ),
-                            child: submitting
-                                ? const SizedBox(
-                                    height: 21,
-                                    width: 21,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2.3,
-                                      color: Colors.white,
-                                    ),
-                                  )
-                                : Row(
-                                    mainAxisAlignment:
-                                        MainAxisAlignment.center,
+                        Expanded(
+                          child: Builder(
+                            builder: (context) {
+                              if (snapshot.connectionState ==
+                                  ConnectionState.waiting) {
+                                return Center(
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
                                     children: [
-                                      const Icon(
-                                        Icons.send_rounded,
-                                        size: 18,
+                                      CircularProgressIndicator(
+                                        color: primaryColor,
                                       ),
-                                      const SizedBox(width: 9),
+                                      const SizedBox(height: 14),
                                       Text(
-                                        isReschedule
-                                            ? "Send Re-Schedule Request"
-                                            : "Send Pre-Schedule Request",
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.bold,
+                                        "Finding available slots...",
+                                        style: TextStyle(
+                                          color: secondaryText,
                                           fontSize: 13,
                                         ),
                                       ),
                                     ],
                                   ),
+                                );
+                              }
+
+                              if (snapshot.hasError) {
+                                return _slotEmptyState(
+                                  icon: Icons.error_outline_rounded,
+                                  title: "Unable to load slots",
+                                  message: snapshot.error
+                                      .toString()
+                                      .replaceFirst(
+                                        "Exception: ",
+                                        "",
+                                      ),
+                                );
+                              }
+
+                              final slots = snapshot.data ?? [];
+
+                              if (slots.isEmpty) {
+                                return _slotEmptyState(
+                                  icon: Icons.event_busy_rounded,
+                                  title: "No Available Slots",
+                                  message: isReschedule
+                                      ? "No future common slots are available for this class."
+                                      : "No previous common slots are available for this class.",
+                                );
+                              }
+
+                              return ListView.separated(
+                                padding: const EdgeInsets.fromLTRB(
+                                  18,
+                                  0,
+                                  18,
+                                  15,
+                                ),
+                                itemCount: slots.length,
+                                separatorBuilder: (_, __) =>
+                                    const SizedBox(height: 10),
+                                itemBuilder: (context, index) {
+                                  final slot = slots[index];
+
+                                  // Compare selected slot using
+                                  // date + time.
+
+                                  final isSelected =
+                                      selectedSlot != null &&
+                                      selectedSlot!.classDate.year ==
+                                          slot.classDate.year &&
+                                      selectedSlot!.classDate.month ==
+                                          slot.classDate.month &&
+                                      selectedSlot!.classDate.day ==
+                                          slot.classDate.day &&
+                                      selectedSlot!.time ==
+                                          slot.time;
+
+                                  return Material(
+                                    color: Colors.transparent,
+                                    child: InkWell(
+                                      borderRadius:
+                                          BorderRadius.circular(16),
+
+                                      // SLOT SELECTION FIX
+
+                                      onTap: submitting
+                                          ? null
+                                          : () {
+                                              setSheetState(() {
+                                                selectedSlot = slot;
+                                              });
+
+                                              debugPrint(
+                                                "SELECTED SLOT: "
+                                                "${slot.day} "
+                                                "${slot.classDate} "
+                                                "${slot.time}",
+                                              );
+                                            },
+
+                                      child: AnimatedContainer(
+                                        duration: const Duration(
+                                          milliseconds: 180,
+                                        ),
+                                        padding: const EdgeInsets.all(15),
+                                        decoration: BoxDecoration(
+                                          color: isSelected
+                                              ? actionColor.withOpacity(.07)
+                                              : Colors.white,
+                                          borderRadius:
+                                              BorderRadius.circular(16),
+                                          border: Border.all(
+                                            color: isSelected
+                                                ? actionColor
+                                                : const Color(0xFFE5EBEC),
+                                            width: isSelected ? 1.6 : 1,
+                                          ),
+                                        ),
+                                        child: Row(
+                                          children: [
+                                            Container(
+                                              height: 46,
+                                              width: 46,
+                                              decoration: BoxDecoration(
+                                                color: isSelected
+                                                    ? actionColor
+                                                        .withOpacity(.13)
+                                                    : backgroundColor,
+                                                borderRadius:
+                                                    BorderRadius.circular(13),
+                                              ),
+                                              child: Icon(
+                                                Icons.calendar_month_rounded,
+                                                color: actionColor,
+                                                size: 23,
+                                              ),
+                                            ),
+
+                                            const SizedBox(width: 13),
+
+                                            Expanded(
+                                              child: Column(
+                                                crossAxisAlignment:
+                                                    CrossAxisAlignment.start,
+                                                children: [
+                                                  Text(
+                                                    slot.day,
+                                                    style: TextStyle(
+                                                      color: textColor,
+                                                      fontSize: 14,
+                                                      fontWeight:
+                                                          FontWeight.bold,
+                                                    ),
+                                                  ),
+
+                                                  const SizedBox(height: 5),
+
+                                                  Text(
+                                                    formatDateTime(
+                                                      slot.classDate,
+                                                    ),
+                                                    style: TextStyle(
+                                                      color: secondaryText,
+                                                      fontSize: 12,
+                                                    ),
+                                                  ),
+
+                                                  const SizedBox(height: 5),
+
+                                                  Row(
+                                                    children: [
+                                                      Icon(
+                                                        Icons.access_time_rounded,
+                                                        color: actionColor,
+                                                        size: 14,
+                                                      ),
+                                                      const SizedBox(width: 5),
+                                                      Text(
+                                                        slot.time,
+                                                        style: TextStyle(
+                                                          color: textColor,
+                                                          fontSize: 12,
+                                                          fontWeight:
+                                                              FontWeight.w600,
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+
+                                            Icon(
+                                              isSelected
+                                                  ? Icons.check_circle_rounded
+                                                  : Icons.radio_button_unchecked,
+                                              color: isSelected
+                                                  ? actionColor
+                                                  : const Color(0xFFCBD3D5),
+                                              size: 23,
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                                },
+                              );
+                            },
                           ),
                         ),
-                      ),
-                    ],
-                  ),
-                );
-              },
-            );
-          },
-        );
-      },
-    );
 
-    setProcessing(item.requestId, false);
+                        // SUBMIT BUTTON
+
+                        Container(
+                          padding: EdgeInsets.fromLTRB(
+                            20,
+                            14,
+                            20,
+                            MediaQuery.of(context).viewInsets.bottom + 20,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withOpacity(.05),
+                                blurRadius: 15,
+                                offset: const Offset(0, -4),
+                              ),
+                            ],
+                          ),
+                          child: SizedBox(
+                            width: double.infinity,
+                            height: 52,
+                            child: ElevatedButton(
+                              // Button becomes enabled only
+                              // after selecting a slot.
+
+                              onPressed: selectedSlot == null ||
+                                      submitting ||
+                                      !snapshot.hasData
+                                  ? null
+                                  : () async {
+                                      final slotToSubmit = selectedSlot!;
+
+                                      setSheetState(() {
+                                        submitting = true;
+                                      });
+
+                                      final success =
+                                          await submitAvailableSlot(
+                                        item: item,
+                                        requestType: requestType,
+                                        slot: slotToSubmit,
+                                        sheetContext: sheetContext,
+                                      );
+
+                                      if (!success &&
+                                          sheetContext.mounted) {
+                                        setSheetState(() {
+                                          submitting = false;
+                                        });
+                                      }
+                                    },
+
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: actionColor,
+                                disabledBackgroundColor:
+                                    actionColor.withOpacity(.35),
+                                foregroundColor: Colors.white,
+                                elevation: 0,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                              ),
+
+                              child: submitting
+                                  ? const SizedBox(
+                                      height: 21,
+                                      width: 21,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2.3,
+                                        color: Colors.white,
+                                      ),
+                                    )
+                                  : Row(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
+                                      children: [
+                                        const Icon(
+                                          Icons.send_rounded,
+                                          size: 18,
+                                        ),
+                                        const SizedBox(width: 9),
+                                        Text(
+                                          isReschedule
+                                              ? "Send Re-Schedule Request"
+                                              : "Send Pre-Schedule Request",
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.bold,
+                                            fontSize: 13,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              );
+            },
+          );
+        },
+      );
+    } catch (e) {
+      debugPrint("OPEN AVAILABLE SLOTS ERROR: $e");
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text("Unable to open available slots: $e"),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setProcessing(item.requestId, false);
+      }
+    }
   }
+
 
   // ============================================================
   // EMPTY / ERROR SLOT STATE
