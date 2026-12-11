@@ -276,7 +276,7 @@ class TutorDrawer extends StatelessWidget {
                   onTap: () {
                     navigateToPage(
                       context,
-                      const TutorMyStudent(),
+                      const TutorMyStudents(),
                     );
                   },
                 ),

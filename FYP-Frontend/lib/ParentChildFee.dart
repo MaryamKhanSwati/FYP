@@ -1,18 +1,23 @@
-import 'package:flutter/material.dart';
-import 'package:house_of_tutor/ParentChildCourses.dart';
-import 'package:http/http.dart' as http;
 import 'dart:convert';
+import 'package:flutter/material.dart';
 import 'package:house_of_tutor/services/api_client.dart';
 
 class ParentChildFee extends StatefulWidget {
   const ParentChildFee({Key? key}) : super(key: key);
 
   @override
-  _ParentChildFeeState createState() => _ParentChildFeeState();
+  State<ParentChildFee> createState() => _ParentChildFeeState();
 }
 
 class _ParentChildFeeState extends State<ParentChildFee> {
+  static const Color primaryColor = Color(0xFF1E8E7E);
+  static const Color secondaryColor = Color(0xFF6A1B9A);
+  static const Color backgroundColor = Color(0xFFF4F6F8);
+  static const Color textColor = Color(0xFF263238);
+
   bool isLoading = true;
+  bool isSendingPayment = false;
+
   Map<String, dynamic> feeData = {};
   List<dynamic> childrenList = [];
   int? selectedStudentId;
@@ -23,52 +28,212 @@ class _ParentChildFeeState extends State<ParentChildFee> {
     fetchChildrenFee();
   }
 
+  // =========================================================
+  // SAFE JSON HELPERS
+  // =========================================================
+
+  // Converts any Map (or anything else) into a safe Map<String, dynamic>.
+  Map<String, dynamic> _asMap(dynamic value) {
+    if (value is Map) {
+      return Map<String, dynamic>.from(value);
+    }
+    return <String, dynamic>{};
+  }
+
+  dynamic _getValue(
+    Map<String, dynamic> data,
+    List<String> possibleKeys, [
+    dynamic defaultValue,
+  ]) {
+    for (final key in possibleKeys) {
+      if (data.containsKey(key) && data[key] != null) {
+        return data[key];
+      }
+    }
+    return defaultValue;
+  }
+
+  double _toDouble(dynamic value) {
+    if (value == null) return 0;
+
+    if (value is num) {
+      return value.toDouble();
+    }
+
+    return double.tryParse(
+          value.toString().replaceAll(',', '').trim(),
+        ) ??
+        0;
+  }
+
+  int _toInt(dynamic value) {
+    if (value == null) return 0;
+    if (value is int) return value;
+    if (value is num) return value.toInt();
+
+    return int.tryParse(value.toString()) ?? 0;
+  }
+
+  String _formatNumber(dynamic value) {
+    final number = _toDouble(value);
+    final isWholeNumber = number == number.roundToDouble();
+
+    final text = isWholeNumber
+        ? number.toStringAsFixed(0)
+        : number.toStringAsFixed(2);
+
+    final parts = text.split('.');
+    final integerPart = parts[0];
+
+    final formattedInteger = integerPart.replaceAllMapped(
+      RegExp(r'(\d)(?=(\d{3})+(?!\d))'),
+      (match) => '${match[1]},',
+    );
+
+    if (parts.length == 1 || parts[1] == '00') {
+      return formattedInteger;
+    }
+
+    return '$formattedInteger.${parts[1]}';
+  }
+
+  Map<String, dynamic> _decodeResponse(String body) {
+    if (body.trim().isEmpty) return {};
+
+    try {
+      final decoded = jsonDecode(body);
+
+      if (decoded is Map) {
+        return Map<String, dynamic>.from(decoded);
+      }
+
+      if (decoded is String) {
+        return {'message': decoded};
+      }
+
+      return {'message': decoded.toString()};
+    } catch (_) {
+      // Backend may return plain text instead of JSON.
+      return {'message': body.trim()};
+    }
+  }
+
+  String _getErrorMessage(String body, int statusCode) {
+    final data = _decodeResponse(body);
+
+    final message = _getValue(
+      data,
+      ['message', 'Message', 'error', 'Error', 'title'],
+    );
+
+    if (message != null && message.toString().trim().isNotEmpty) {
+      return message.toString();
+    }
+
+    final remaining = _getValue(
+      data,
+      ['remaining_classes', 'remainingClasses'],
+    );
+
+    if (remaining != null) {
+      return 'Payment could not be completed. Remaining classes: $remaining';
+    }
+
+    return 'Request failed. Status code: $statusCode';
+  }
+
+  int _childId(dynamic child) {
+    return _toInt(
+      _getValue(_asMap(child), ['studentId', 'StudentId']),
+    );
+  }
+
+  // =========================================================
+  // FETCH CHILDREN FEE
+  // =========================================================
+
   Future<void> fetchChildrenFee() async {
+    if (!mounted) return;
+
     setState(() {
       isLoading = true;
     });
 
     try {
       final response = await ApiClient.get('/api/Parent/children-fee');
+
+      if (!mounted) return;
+
       if (response.statusCode == 200) {
-        final data = json.decode(response.body);
+        final data = _decodeResponse(response.body);
+
+        final rawChildren = _getValue(
+          data,
+          ['children', 'Children'],
+          [],
+        );
+
+        final loadedChildren =
+            rawChildren is List ? rawChildren : <dynamic>[];
+
         setState(() {
           feeData = data;
-          childrenList = data['children'] ?? [];
-          if (childrenList.isNotEmpty) {
-            // Default to first student if not selected
-            selectedStudentId ??= childrenList[0]['studentId'];
+          childrenList = loadedChildren;
+
+          // Keep the selected child if they still exist.
+          if (selectedStudentId != null) {
+            final stillExists = childrenList.any(
+              (child) => _childId(child) == selectedStudentId,
+            );
+
+            if (!stillExists) {
+              selectedStudentId = null;
+            }
           }
+
+          if (childrenList.isNotEmpty && selectedStudentId == null) {
+            selectedStudentId = _childId(childrenList.first);
+          }
+
           isLoading = false;
         });
       } else {
         setState(() {
           isLoading = false;
         });
-        final data = json.decode(response.body);
-        _showSnackBar(data['message'] ?? "Failed to load fee statement.");
+
+        _showSnackBar(
+          _getErrorMessage(response.body, response.statusCode),
+          isError: true,
+        );
       }
     } catch (e) {
+      if (!mounted) return;
+
       setState(() {
         isLoading = false;
       });
-      _showSnackBar("An error occurred: $e");
+
+      _showSnackBar('Unable to load fee statement: $e', isError: true);
     }
   }
 
+  // =========================================================
+  // SEND PAYMENT API
+  // =========================================================
+
   Future<void> sendPayment(int feeId, double amount) async {
+    if (isSendingPayment || !mounted) return;
+
+    setState(() {
+      isSendingPayment = true;
+    });
+
     try {
-      // =========================================================
-      // INTEGRATION FIX:
-      // 1) The updated backend route is:
-      //      POST /api/Parent/send-payment
-      //    (the old '/send-payment' path does not exist -> 404)
-      //
-      // 2) Do NOT jsonEncode() the body here.
-      //    ApiClient.post() encodes the Map for you. Encoding it
-      //    twice produced a JSON *string* body which the backend
-      //    PaymentRequestDto { FeeId, Amount } could not bind.
-      // =========================================================
+      // Backend:
+      // POST /api/Parent/send-payment
+      // { "feeId": 1, "amount": 2500 }
+
       final response = await ApiClient.post(
         '/api/Parent/send-payment',
         {
@@ -77,535 +242,1310 @@ class _ParentChildFeeState extends State<ParentChildFee> {
         },
       );
 
-      if (response.statusCode == 200) {
-        final data = json.decode(response.body);
-        _showSnackBar(data['message'] ?? "Payment Sent Successfully.");
-        fetchChildrenFee(); // Refresh data
+      if (!mounted) return;
+
+      final responseData = _decodeResponse(response.body);
+
+      if (response.statusCode >= 200 &&
+          response.statusCode < 300) {
+        final message = _getValue(
+          responseData,
+          ['message', 'Message'],
+          'Payment Sent Successfully.',
+        );
+
+        _showSnackBar(message.toString(), isSuccess: true);
+
+        // Refresh the fee statement after successful payment.
+        await fetchChildrenFee();
       } else {
-        final data = json.decode(response.body);
-        _showSnackBar(data['message'] ?? data.toString());
+        _showSnackBar(
+          _getErrorMessage(response.body, response.statusCode),
+          isError: true,
+        );
       }
     } catch (e) {
-      _showSnackBar("An error occurred: $e");
+      if (!mounted) return;
+
+      _showSnackBar('Payment failed: $e', isError: true);
+    } finally {
+      if (mounted) {
+        setState(() {
+          isSendingPayment = false;
+        });
+      }
     }
   }
 
-  void _showSnackBar(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message)),
+  // =========================================================
+  // PAYMENT DIALOG
+  // =========================================================
+
+  Future<void> _showPaymentDialog(
+    bool isFullPayment,
+    Map<String, dynamic> selectedChild,
+    Map<String, dynamic> courseFee,
+  ) async {
+    final remainingBalance = _toDouble(
+      _getValue(courseFee, ['remaining', 'Remaining'], 0),
+    );
+
+    if (remainingBalance <= 0) {
+      _showSnackBar('There is no remaining balance.', isError: true);
+      return;
+    }
+
+    final controller = TextEditingController();
+
+    if (isFullPayment) {
+      controller.text = remainingBalance.toStringAsFixed(2);
+    }
+
+    String? validationError;
+
+    final studentName = _getValue(
+      selectedChild,
+      ['studentName', 'StudentName'],
+      'Student',
+    ).toString();
+
+    final enteredAmount = await showDialog<double>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) {
+        return StatefulBuilder(
+          builder: (context, dialogSetState) {
+            return Dialog(
+              insetPadding: const EdgeInsets.symmetric(
+                horizontal: 16,
+                vertical: 24,
+              ),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(22),
+              ),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 480),
+                // Scrollable so the keyboard never causes an overflow.
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(22),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Center(
+                        child: Container(
+                          height: 54,
+                          width: 54,
+                          decoration: BoxDecoration(
+                            color: primaryColor.withOpacity(0.10),
+                            borderRadius: BorderRadius.circular(17),
+                          ),
+                          child: const Icon(
+                            Icons.account_balance_wallet_outlined,
+                            color: primaryColor,
+                            size: 28,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      Center(
+                        child: Text(
+                          isFullPayment
+                              ? 'Full Fee Payment'
+                              : 'Partial Fee Payment',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            fontSize: 19,
+                            fontWeight: FontWeight.bold,
+                            color: textColor,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 5),
+                      Center(
+                        child: Text(
+                          studentName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: Colors.grey.shade600,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 22),
+
+                      // Remaining balance
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(16),
+                        decoration: BoxDecoration(
+                          color: backgroundColor,
+                          borderRadius: BorderRadius.circular(15),
+                          border: Border.all(color: Colors.grey.shade200),
+                        ),
+                        child: Column(
+                          children: [
+                            Text(
+                              'REMAINING BALANCE',
+                              style: TextStyle(
+                                color: Colors.grey.shade600,
+                                fontSize: 10,
+                                fontWeight: FontWeight.bold,
+                                letterSpacing: 1,
+                              ),
+                            ),
+                            const SizedBox(height: 7),
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                'Rs. ${_formatNumber(remainingBalance)}',
+                                style: const TextStyle(
+                                  color: primaryColor,
+                                  fontSize: 25,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 20),
+
+                      const Text(
+                        'Payment Amount',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 13,
+                          color: textColor,
+                        ),
+                      ),
+                      const SizedBox(height: 9),
+
+                      TextField(
+                        controller: controller,
+                        enabled: !isFullPayment,
+                        keyboardType:
+                            const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        decoration: InputDecoration(
+                          prefixText: 'Rs. ',
+                          hintText: 'Enter amount',
+                          filled: true,
+                          fillColor: Colors.grey.shade50,
+                          errorText: validationError,
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 15,
+                            vertical: 15,
+                          ),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: BorderSide(
+                              color: Colors.grey.shade300,
+                            ),
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: const BorderSide(
+                              color: primaryColor,
+                              width: 1.5,
+                            ),
+                          ),
+                        ),
+                      ),
+
+                      if (isFullPayment) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          'The full remaining balance will be submitted.',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: Colors.grey.shade600,
+                          ),
+                        ),
+                      ],
+
+                      const SizedBox(height: 24),
+
+                      Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton(
+                              onPressed: () {
+                                Navigator.pop(dialogContext);
+                              },
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: Colors.grey.shade700,
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 13,
+                                ),
+                                side: BorderSide(
+                                  color: Colors.grey.shade300,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(11),
+                                ),
+                              ),
+                              child: const Text('Cancel'),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: ElevatedButton(
+                              onPressed: () {
+                                final amount = double.tryParse(
+                                  controller.text.trim(),
+                                );
+
+                                if (amount == null || amount <= 0) {
+                                  dialogSetState(() {
+                                    validationError =
+                                        'Enter a valid payment amount.';
+                                  });
+                                  return;
+                                }
+
+                                if (amount > remainingBalance) {
+                                  dialogSetState(() {
+                                    validationError =
+                                        'Amount exceeds remaining balance.';
+                                  });
+                                  return;
+                                }
+
+                                Navigator.pop(dialogContext, amount);
+                              },
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: primaryColor,
+                                foregroundColor: Colors.white,
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 13,
+                                ),
+                                elevation: 0,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(11),
+                                ),
+                              ),
+                              child: const Text(
+                                'Continue',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+
+    // IMPORTANT: dispose AFTER the dialog close animation finishes.
+    // Disposing immediately caused the red error screen
+    // ("TextEditingController used after being disposed").
+    Future.delayed(const Duration(milliseconds: 500), () {
+      controller.dispose();
+    });
+
+    if (enteredAmount == null || !mounted) return;
+
+    final feeId = _toInt(
+      _getValue(courseFee, ['feeId', 'FeeId']),
+    );
+
+    if (feeId <= 0) {
+      _showSnackBar(
+        'Invalid fee ID. Please refresh and try again.',
+        isError: true,
+      );
+      return;
+    }
+
+    // Let the dialog finish closing before updating the screen.
+    await Future.delayed(const Duration(milliseconds: 250));
+
+    if (!mounted) return;
+
+    await sendPayment(feeId, enteredAmount);
+  }
+
+  // =========================================================
+  // SNACKBAR
+  // =========================================================
+
+  void _showSnackBar(
+    String message, {
+    bool isError = false,
+    bool isSuccess = false,
+  }) {
+    if (!mounted) return;
+
+    final color = isError
+        ? Colors.red.shade700
+        : isSuccess
+            ? Colors.green.shade700
+            : primaryColor;
+
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            message,
+            style: const TextStyle(
+              color: Colors.white,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+          backgroundColor: color,
+          behavior: SnackBarBehavior.floating,
+          margin: const EdgeInsets.all(14),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+        ),
+      );
+  }
+
+  // =========================================================
+  // REUSABLE WIDGETS
+  // =========================================================
+
+  Widget _buildLogo({double size = 38}) {
+    return Container(
+      height: size,
+      width: size,
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: primaryColor.withOpacity(0.08),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Image.asset(
+        'assets/images/logo.png',
+        fit: BoxFit.contain,
+        errorBuilder: (context, error, stackTrace) {
+          return const Icon(
+            Icons.school_rounded,
+            color: primaryColor,
+            size: 27,
+          );
+        },
+      ),
     );
   }
 
-  void _showPaymentDialog(bool isFullPayment, Map<String, dynamic> selectedChild, dynamic courseFee) {
-    final TextEditingController amountController = TextEditingController();
-    final double remainingBalance = (courseFee['remaining'] ?? 0).toDouble();
-
-    if (isFullPayment) {
-      amountController.text = remainingBalance.toString();
-    } else {
-      amountController.text = "";
-    }
-
-    showDialog(
-      context: context,
-      builder: (context) {
-        return AlertDialog(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          title: Column(
-            children: [
-              Text(
-                isFullPayment ? "Full Fee Payment" : "Partial Fee Payment",
-                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                selectedChild['studentName'] ?? '',
-                style: const TextStyle(fontSize: 13, color: Colors.grey),
-              ),
-            ],
+  Widget _buildSectionTitle(String title, {String? subtitle}) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          title,
+          style: const TextStyle(
+            fontSize: 17,
+            fontWeight: FontWeight.bold,
+            color: textColor,
           ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
+        ),
+        if (subtitle != null) ...[
+          const SizedBox(height: 4),
+          Text(
+            subtitle,
+            style: TextStyle(
+              fontSize: 12,
+              color: Colors.grey.shade600,
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildSummaryValue(
+    String label,
+    dynamic value,
+    Color valueColor,
+  ) {
+    return Expanded(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 11,
+              color: Colors.white.withOpacity(0.65),
+            ),
+          ),
+          const SizedBox(height: 6),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              'Rs. ${_formatNumber(value)}',
+              style: TextStyle(
+                color: valueColor,
+                fontSize: 15,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildStudentSummary(Map<String, dynamic> student) {
+    final totalFee = _getValue(student, ['totalFee', 'TotalFee'], 0);
+    final totalPaid = _getValue(student, ['totalPaid', 'TotalPaid'], 0);
+    final totalRemaining =
+        _getValue(student, ['totalRemaining', 'TotalRemaining'], 0);
+
+    final studentName =
+        _getValue(student, ['studentName', 'StudentName'], 'Student');
+
+    return Container(
+      padding: const EdgeInsets.all(17),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: Colors.grey.shade200),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.025),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
             children: [
               Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(12),
+                height: 40,
+                width: 40,
                 decoration: BoxDecoration(
-                  color: Colors.grey.shade50,
+                  color: primaryColor.withOpacity(0.10),
                   borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: Colors.grey.shade200),
                 ),
-                child: Column(
-                  children: [
-                    const Text("Total Balance Due", style: TextStyle(fontSize: 11, color: Colors.grey)),
-                    const SizedBox(height: 4),
-                    Text(
-                      "Rs. ${remainingBalance.toStringAsFixed(0)}",
-                      style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.teal),
-                    ),
-                  ],
+                child: const Icon(
+                  Icons.person_outline_rounded,
+                  color: primaryColor,
                 ),
               ),
-              const SizedBox(height: 16),
-              const Text("Enter Payment Amount", style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.black87)),
-              const SizedBox(height: 8),
-              TextField(
-                controller: amountController,
-                keyboardType: TextInputType.number,
-                enabled: !isFullPayment,
-                decoration: InputDecoration(
-                  hintText: "0.00",
-                  filled: true,
-                  fillColor: Colors.grey.shade50,
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12),
-                    borderSide: BorderSide(color: Colors.grey.shade300),
+              const SizedBox(width: 11),
+              Expanded(
+                child: Text(
+                  '$studentName\u2019s Fee Summary',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 15,
+                    color: textColor,
                   ),
                 ),
               ),
             ],
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text("Cancel", style: TextStyle(color: Colors.grey)),
-            ),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: Colors.teal,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 15),
+            child: Divider(height: 1),
+          ),
+          Row(
+            children: [
+              _buildStudentAmount('Total Fee', totalFee, textColor),
+              _buildStudentAmount('Paid', totalPaid, Colors.green.shade700),
+              _buildStudentAmount(
+                'Remaining',
+                totalRemaining,
+                Colors.red.shade700,
               ),
-              onPressed: () {
-                final double? enteredAmount = double.tryParse(amountController.text);
-                if (enteredAmount == null || enteredAmount <= 0) {
-                  _showSnackBar("Please enter a valid amount.");
-                  return;
-                }
-                if (enteredAmount > remainingBalance) {
-                  _showSnackBar("Amount exceeds remaining balance.");
-                  return;
-                }
-                Navigator.pop(context);
-                sendPayment(courseFee['feeId'], enteredAmount);
-              },
-              child: const Text("Confirm Payment", style: TextStyle(color: Colors.white)),
-            ),
-          ],
-        );
-      },
+            ],
+          ),
+        ],
+      ),
     );
   }
 
+  Widget _buildStudentAmount(
+    String title,
+    dynamic amount,
+    Color color,
+  ) {
+    return Expanded(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            title,
+            style: TextStyle(
+              fontSize: 11,
+              color: Colors.grey.shade600,
+            ),
+          ),
+          const SizedBox(height: 5),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              'Rs. ${_formatNumber(amount)}',
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.bold,
+                color: color,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // Button content that always fits its width (no right overflow).
+  Widget _buttonContent(IconData icon, String label) {
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 17),
+          const SizedBox(width: 6),
+          Text(label),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCourseCard(
+    Map<String, dynamic> student,
+    Map<String, dynamic> courseFee,
+  ) {
+    final totalFee = _toDouble(
+      _getValue(courseFee, ['totalFee', 'TotalFee'], 0),
+    );
+
+    final paid = _toDouble(
+      _getValue(courseFee, ['paid', 'Paid'], 0),
+    );
+
+    final remaining = _toDouble(
+      _getValue(courseFee, ['remaining', 'Remaining'], 0),
+    );
+
+    final isPaid = remaining <= 0;
+    final courseName = _getValue(
+      courseFee,
+      ['course', 'Course'],
+      'Course',
+    ).toString();
+
+    final tutorName = _getValue(
+      courseFee,
+      ['tutor', 'Tutor'],
+      'Instructor',
+    ).toString();
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.all(17),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: Colors.grey.shade200),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.025),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                height: 43,
+                width: 43,
+                decoration: BoxDecoration(
+                  color: secondaryColor.withOpacity(0.08),
+                  borderRadius: BorderRadius.circular(13),
+                ),
+                child: const Icon(
+                  Icons.menu_book_rounded,
+                  color: secondaryColor,
+                  size: 22,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      courseName,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.bold,
+                        color: textColor,
+                      ),
+                    ),
+                    const SizedBox(height: 5),
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.person_outline,
+                          size: 14,
+                          color: Colors.grey.shade600,
+                        ),
+                        const SizedBox(width: 4),
+                        Expanded(
+                          child: Text(
+                            tutorName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: Colors.grey.shade600,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 6,
+                ),
+                decoration: BoxDecoration(
+                  color: isPaid
+                      ? Colors.green.shade50
+                      : Colors.orange.shade50,
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Text(
+                  isPaid ? 'Paid' : 'Pending',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold,
+                    color: isPaid
+                        ? Colors.green.shade700
+                        : Colors.orange.shade800,
+                  ),
+                ),
+              ),
+            ],
+          ),
+
+          const SizedBox(height: 18),
+
+          // Course fee details
+          Container(
+            padding: const EdgeInsets.all(13),
+            decoration: BoxDecoration(
+              color: backgroundColor,
+              borderRadius: BorderRadius.circular(13),
+            ),
+            child: Row(
+              children: [
+                _buildCourseAmount('Total Fee', totalFee, textColor),
+                _buildCourseAmount('Paid', paid, Colors.green.shade700),
+                _buildCourseAmount(
+                  'Remaining',
+                  remaining,
+                  isPaid ? Colors.green.shade700 : Colors.red.shade700,
+                ),
+              ],
+            ),
+          ),
+
+          if (!isPaid) ...[
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                Expanded(
+                  child: ElevatedButton(
+                    onPressed: isSendingPayment
+                        ? null
+                        : () => _showPaymentDialog(
+                              true,
+                              student,
+                              courseFee,
+                            ),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: primaryColor,
+                      foregroundColor: Colors.white,
+                      disabledBackgroundColor: Colors.grey.shade300,
+                      elevation: 0,
+                      padding: const EdgeInsets.symmetric(
+                        vertical: 13,
+                        horizontal: 6,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(11),
+                      ),
+                    ),
+                    child: _buttonContent(
+                      Icons.check_circle_outline,
+                      'Pay Full',
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: isSendingPayment
+                        ? null
+                        : () => _showPaymentDialog(
+                              false,
+                              student,
+                              courseFee,
+                            ),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: primaryColor,
+                      side: const BorderSide(color: primaryColor),
+                      padding: const EdgeInsets.symmetric(
+                        vertical: 13,
+                        horizontal: 6,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(11),
+                      ),
+                    ),
+                    child: _buttonContent(
+                      Icons.payments_outlined,
+                      'Partial Pay',
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ] else ...[
+            const SizedBox(height: 13),
+            Row(
+              children: [
+                Icon(
+                  Icons.verified_rounded,
+                  size: 17,
+                  color: Colors.green.shade700,
+                ),
+                const SizedBox(width: 7),
+                Expanded(
+                  child: Text(
+                    'This course fee has been fully paid.',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: Colors.green.shade700,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCourseAmount(
+    String title,
+    double amount,
+    Color color,
+  ) {
+    return Expanded(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            title,
+            style: TextStyle(
+              fontSize: 10,
+              color: Colors.grey.shade600,
+            ),
+          ),
+          const SizedBox(height: 5),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              'Rs. ${_formatNumber(amount)}',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.bold,
+                color: color,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEmptyState() {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: 30,
+          vertical: 65,
+        ),
+        child: Column(
+          children: [
+            Container(
+              height: 85,
+              width: 85,
+              decoration: BoxDecoration(
+                color: primaryColor.withOpacity(0.08),
+                borderRadius: BorderRadius.circular(25),
+              ),
+              child: const Icon(
+                Icons.receipt_long_outlined,
+                size: 42,
+                color: primaryColor,
+              ),
+            ),
+            const SizedBox(height: 18),
+            const Text(
+              'No Fee Records Found',
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.bold,
+                color: textColor,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'There are currently no fee records available for your children.',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 13,
+                height: 1.5,
+                color: Colors.grey.shade600,
+              ),
+            ),
+            const SizedBox(height: 20),
+            OutlinedButton.icon(
+              onPressed: fetchChildrenFee,
+              icon: const Icon(Icons.refresh),
+              label: const Text('Refresh'),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: primaryColor,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // =========================================================
+  // MAIN UI
+  // =========================================================
+
   @override
   Widget build(BuildContext context) {
+    final totalFamilyFee = _getValue(
+      feeData,
+      ['totalFee', 'TotalFee'],
+      0,
+    );
+
+    final totalFamilyPaid = _getValue(
+      feeData,
+      ['totalPaid', 'TotalPaid'],
+      0,
+    );
+
+    final totalFamilyRemaining = _getValue(
+      feeData,
+      ['totalRemaining', 'TotalRemaining'],
+      0,
+    );
+
     Map<String, dynamic>? currentStudent;
+
     if (childrenList.isNotEmpty) {
-      currentStudent = childrenList.firstWhere(
-        (child) => child['studentId'] == selectedStudentId,
-        orElse: () => childrenList[0],
-      );
+      for (final child in childrenList) {
+        if (_childId(child) == selectedStudentId) {
+          currentStudent = _asMap(child);
+          break;
+        }
+      }
+
+      currentStudent ??= _asMap(childrenList.first);
     }
 
-    final double totalFamilyFee = (feeData['totalFee'] ?? 0).toDouble();
-    final double totalFamilyPaid = (feeData['totalPaid'] ?? 0).toDouble();
-    final double totalFamilyRemaining = (feeData['totalRemaining'] ?? 0).toDouble();
+    final rawCourses = currentStudent == null
+        ? null
+        : _getValue(currentStudent, ['courses', 'Courses'], []);
+
+    final List<dynamic> courses =
+        rawCourses is List ? rawCourses : <dynamic>[];
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF8F9FA),
+      backgroundColor: backgroundColor,
       appBar: AppBar(
         backgroundColor: Colors.white,
         elevation: 0,
+        surfaceTintColor: Colors.white,
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back, color: Colors.teal),
+          icon: const Icon(
+            Icons.arrow_back_rounded,
+            color: textColor,
+          ),
           onPressed: () => Navigator.of(context).pop(),
         ),
         title: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Image.asset(
-              'assets/logo.png',
-              height: 24,
-              errorBuilder: (context, error, stackTrace) => const Icon(Icons.school, color: Colors.teal, size: 24),
-            ),
-            const SizedBox(width: 8),
-            const Text(
-              "House of Tutor",
-              style: TextStyle(color: Colors.black87, fontSize: 14, fontWeight: FontWeight.bold),
+            _buildLogo(size: 35),
+            const SizedBox(width: 10),
+            const Flexible(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    'House of Tutor',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.bold,
+                      color: textColor,
+                    ),
+                  ),
+                  Text(
+                    'Family Fee Statement',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 10,
+                      color: Colors.grey,
+                      fontWeight: FontWeight.normal,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ],
         ),
-        centerTitle: true,
+        actions: [
+          IconButton(
+            tooltip: 'Refresh',
+            onPressed: isLoading ? null : fetchChildrenFee,
+            icon: const Icon(
+              Icons.refresh_rounded,
+              color: primaryColor,
+            ),
+          ),
+          const SizedBox(width: 5),
+        ],
       ),
       body: isLoading
-          ? const Center(child: CircularProgressIndicator(color: Colors.teal))
-          : SingleChildScrollView(
-              padding: const EdgeInsets.all(16.0),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    "Family Statement",
-                    style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: Colors.black87),
-                  ),
-                  const SizedBox(height: 16),
-
-                  // Overall Statement Dark Card
-                  Container(
-                    padding: const EdgeInsets.all(20),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF1E2430),
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+          ? const Center(
+              child: CircularProgressIndicator(
+                color: primaryColor,
+              ),
+            )
+          : RefreshIndicator(
+              color: primaryColor,
+              onRefresh: fetchChildrenFee,
+              child: childrenList.isEmpty
+                  ? ListView(
+                      physics: const AlwaysScrollableScrollPhysics(),
                       children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            const Text(
-                              "OVERALL STATEMENT",
-                              style: TextStyle(fontSize: 11, color: Colors.grey, letterSpacing: 1),
-                            ),
-                            Container(
-                              padding: const EdgeInsets.all(8),
-                              decoration: BoxDecoration(
-                                color: Colors.white.withOpacity(0.1),
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: const Icon(Icons.account_balance_wallet_outlined, color: Colors.white, size: 18),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 4),
-                        const Text(
-                          "Total Family Balance",
-                          style: TextStyle(fontSize: 16, color: Colors.white, fontWeight: FontWeight.w600),
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          "Rs. ${totalFamilyRemaining.toStringAsFixed(0)}",
-                          style: const TextStyle(fontSize: 28, color: Colors.white, fontWeight: FontWeight.bold),
-                        ),
-                        const Padding(
-                          padding: EdgeInsets.symmetric(vertical: 16.0),
-                          child: Divider(color: Colors.white24, height: 1),
-                        ),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const Text("Paid", style: TextStyle(fontSize: 12, color: Colors.grey)),
-                                const SizedBox(height: 2),
-                                Text(
-                                  "Rs. ${totalFamilyPaid.toStringAsFixed(0)}",
-                                  style: const TextStyle(fontSize: 15, color: Colors.greenAccent, fontWeight: FontWeight.bold),
-                                ),
-                              ],
-                            ),
-                            Container(height: 30, width: 1, color: Colors.white24),
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const Text("Remaining", style: TextStyle(fontSize: 12, color: Colors.grey)),
-                                const SizedBox(height: 2),
-                                Text(
-                                  "Rs. ${totalFamilyRemaining.toStringAsFixed(0)}",
-                                  style: const TextStyle(fontSize: 15, color: Colors.redAccent, fontWeight: FontWeight.bold),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 16),
-                        const Center(
-                          child: Text(
-                            "Select a student below to view breakdown",
-                            style: TextStyle(fontSize: 11, color: Colors.grey),
-                          ),
-                        ),
+                        _buildEmptyState(),
                       ],
-                    ),
-                  ),
-                  const SizedBox(height: 20),
-
-                  // Modern Horizontal Student Selector Chips
-                  const Text(
-                    "Select Student",
-                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Colors.black87),
-                  ),
-                  const SizedBox(height: 10),
-                  SizedBox(
-                    height: 50,
-                    child: ListView.builder(
-                      scrollDirection: Axis.horizontal,
-                      itemCount: childrenList.length,
-                      itemBuilder: (context, index) {
-                        final child = childrenList[index];
-                        final bool isSelected = child['studentId'] == selectedStudentId;
-                        return Padding(
-                          padding: const EdgeInsets.only(right: 10.0),
-                          child: ChoiceChip(
-                            label: Text(child['studentName'] ?? 'Student'),
-                            selected: isSelected,
-                            selectedColor: Colors.teal,
-                            backgroundColor: Colors.white,
-                            labelStyle: TextStyle(
-                              color: isSelected ? Colors.white : Colors.black87,
-                              fontWeight: FontWeight.bold,
-                              fontSize: 13,
-                            ),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(25),
-                              side: BorderSide(
-                                color: isSelected ? Colors.teal : Colors.grey.shade300,
-                              ),
-                            ),
-                            onSelected: (bool selected) {
-                              setState(() {
-                                selectedStudentId = child['studentId'];
-                              });
-                            },
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-
-                  // Selected Student Breakdown Summary Card
-                  if (currentStudent != null) ...[
-                    Container(
-                      padding: const EdgeInsets.all(16),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(color: Colors.grey.shade200),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.grey.withOpacity(0.05),
-                            blurRadius: 6,
-                            offset: const Offset(0, 2),
-                          ),
-                        ],
-                      ),
+                    )
+                  : SingleChildScrollView(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      padding: const EdgeInsets.fromLTRB(17, 20, 17, 30),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Text(
-                                "${currentStudent['studentName']}'s Breakdown",
-                                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Colors.black87),
+                          // Page heading
+                          const Text(
+                            'Family Statement',
+                            style: TextStyle(
+                              fontSize: 23,
+                              fontWeight: FontWeight.bold,
+                              color: textColor,
+                            ),
+                          ),
+                          const SizedBox(height: 5),
+                          Text(
+                            'Manage and review your children\u2019s course payments.',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: Colors.grey.shade600,
+                            ),
+                          ),
+                          const SizedBox(height: 20),
+
+                          // Overall family summary
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(20),
+                            decoration: BoxDecoration(
+                              gradient: const LinearGradient(
+                                colors: [
+                                  Color(0xFF173D45),
+                                  Color(0xFF1E8E7E),
+                                ],
+                                begin: Alignment.topLeft,
+                                end: Alignment.bottomRight,
                               ),
+                              borderRadius: BorderRadius.circular(21),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: primaryColor.withOpacity(0.20),
+                                  blurRadius: 16,
+                                  offset: const Offset(0, 7),
+                                ),
+                              ],
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Text(
+                                      'FAMILY OVERVIEW',
+                                      style: TextStyle(
+                                        color: Colors.white.withOpacity(0.75),
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.bold,
+                                        letterSpacing: 1.3,
+                                      ),
+                                    ),
+                                    Container(
+                                      padding: const EdgeInsets.all(9),
+                                      decoration: BoxDecoration(
+                                        color: Colors.white.withOpacity(0.14),
+                                        borderRadius:
+                                            BorderRadius.circular(11),
+                                      ),
+                                      child: const Icon(
+                                        Icons.account_balance_wallet_outlined,
+                                        color: Colors.white,
+                                        size: 21,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 18),
+                                Text(
+                                  'Total Remaining Balance',
+                                  style: TextStyle(
+                                    color: Colors.white.withOpacity(0.8),
+                                    fontSize: 12,
+                                  ),
+                                ),
+                                const SizedBox(height: 5),
+                                FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text(
+                                    'Rs. ${_formatNumber(totalFamilyRemaining)}',
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 30,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(height: 20),
+                                Container(
+                                  height: 1,
+                                  color: Colors.white.withOpacity(0.20),
+                                ),
+                                const SizedBox(height: 17),
+                                Row(
+                                  children: [
+                                    _buildSummaryValue(
+                                      'Total Fee',
+                                      totalFamilyFee,
+                                      Colors.white,
+                                    ),
+                                    Container(
+                                      height: 35,
+                                      width: 1,
+                                      color: Colors.white.withOpacity(0.2),
+                                    ),
+                                    const SizedBox(width: 14),
+                                    _buildSummaryValue(
+                                      'Total Paid',
+                                      totalFamilyPaid,
+                                      const Color(0xFFB9F6CA),
+                                    ),
+                                    Container(
+                                      height: 35,
+                                      width: 1,
+                                      color: Colors.white.withOpacity(0.2),
+                                    ),
+                                    const SizedBox(width: 14),
+                                    _buildSummaryValue(
+                                      'Remaining',
+                                      totalFamilyRemaining,
+                                      const Color(0xFFFFCDD2),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+
+                          const SizedBox(height: 26),
+
+                          // Student selector
+                          _buildSectionTitle(
+                            'Select Student',
+                            subtitle:
+                                'Choose a child to view their course fees.',
+                          ),
+                          const SizedBox(height: 13),
+
+                          SizedBox(
+                            height: 48,
+                            child: ListView.separated(
+                              scrollDirection: Axis.horizontal,
+                              itemCount: childrenList.length,
+                              separatorBuilder: (_, __) =>
+                                  const SizedBox(width: 9),
+                              itemBuilder: (context, index) {
+                                final child = _asMap(childrenList[index]);
+
+                                final childId = _toInt(
+                                  _getValue(
+                                    child,
+                                    ['studentId', 'StudentId'],
+                                  ),
+                                );
+
+                                final childName = _getValue(
+                                  child,
+                                  ['studentName', 'StudentName'],
+                                  'Student',
+                                ).toString();
+
+                                final isSelected =
+                                    childId == selectedStudentId;
+
+                                return ChoiceChip(
+                                  avatar: Icon(
+                                    Icons.person_rounded,
+                                    size: 17,
+                                    color: isSelected
+                                        ? Colors.white
+                                        : primaryColor,
+                                  ),
+                                  label: Text(childName),
+                                  selected: isSelected,
+                                  showCheckmark: false,
+                                  selectedColor: primaryColor,
+                                  backgroundColor: Colors.white,
+                                  labelStyle: TextStyle(
+                                    color: isSelected
+                                        ? Colors.white
+                                        : textColor,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                  side: BorderSide(
+                                    color: isSelected
+                                        ? primaryColor
+                                        : Colors.grey.shade300,
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(25),
+                                  ),
+                                  onSelected: (_) {
+                                    setState(() {
+                                      selectedStudentId = childId;
+                                    });
+                                  },
+                                );
+                              },
+                            ),
+                          ),
+
+                          const SizedBox(height: 20),
+
+                          if (currentStudent != null) ...[
+                            _buildStudentSummary(currentStudent),
+                            const SizedBox(height: 25),
+
+                            _buildSectionTitle(
+                              'Course Breakdown',
+                              subtitle:
+                                  'Payment details for each enrolled course.',
+                            ),
+                            const SizedBox(height: 13),
+
+                            if (courses.isEmpty)
                               Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                width: double.infinity,
+                                padding: const EdgeInsets.all(22),
                                 decoration: BoxDecoration(
-                                  color: Colors.teal.shade50,
-                                  borderRadius: BorderRadius.circular(8),
+                                  color: Colors.white,
+                                  borderRadius: BorderRadius.circular(16),
+                                  border: Border.all(
+                                    color: Colors.grey.shade200,
+                                  ),
                                 ),
-                                child: Text(
-                                  "Fee Overview",
-                                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.teal.shade700),
+                                child: Column(
+                                  children: [
+                                    Icon(
+                                      Icons.menu_book_outlined,
+                                      color: Colors.grey.shade400,
+                                      size: 35,
+                                    ),
+                                    const SizedBox(height: 10),
+                                    Text(
+                                      'No course fee records found.',
+                                      style: TextStyle(
+                                        color: Colors.grey.shade600,
+                                        fontSize: 13,
+                                      ),
+                                    ),
+                                  ],
                                 ),
-                              ),
-                            ],
-                          ),
-                          const Padding(
-                            padding: EdgeInsets.symmetric(vertical: 12.0),
-                            child: Divider(height: 1, color: Color(0xFFF0F0F0)),
-                          ),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  const Text("Total", style: TextStyle(fontSize: 11, color: Colors.grey)),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    "Rs. ${currentStudent['totalFee']}",
-                                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Colors.black87),
-                                  ),
-                                ],
-                              ),
-                              Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  const Text("Paid", style: TextStyle(fontSize: 11, color: Colors.grey)),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    "Rs. ${currentStudent['totalPaid']}",
-                                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Colors.green),
-                                  ),
-                                ],
-                              ),
-                              Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  const Text("Remaining", style: TextStyle(fontSize: 11, color: Colors.grey)),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    "Rs. ${currentStudent['totalRemaining']}",
-                                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Colors.red),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
+                              )
+                            else
+                              ...courses.map((course) {
+                                return _buildCourseCard(
+                                  currentStudent!,
+                                  _asMap(course),
+                                );
+                              }).toList(),
+                          ],
                         ],
                       ),
                     ),
-                    const SizedBox(height: 20),
-
-                    // Course Breakdown Header
-                    const Text(
-                      "Course Breakdown",
-                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Colors.black87),
-                    ),
-                    const SizedBox(height: 12),
-
-                    // Courses list builder
-                    ...(currentStudent['courses'] as List<dynamic>).map((courseFee) {
-                      final bool isPaid = (courseFee['remaining'] ?? 0) <= 0;
-                      return Container(
-                        margin: const EdgeInsets.only(bottom: 16),
-                        padding: const EdgeInsets.all(16),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(color: Colors.grey.shade200),
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.grey.withOpacity(0.05),
-                              blurRadius: 6,
-                              offset: const Offset(0, 2),
-                            ),
-                          ],
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Text(
-                                  courseFee['course'] ?? 'Course',
-                                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.black87),
-                                ),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                                  decoration: BoxDecoration(
-                                    color: isPaid ? Colors.green.shade50 : Colors.orange.shade50,
-                                    borderRadius: BorderRadius.circular(12),
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Container(
-                                        width: 6,
-                                        height: 6,
-                                        decoration: BoxDecoration(
-                                          shape: BoxShape.circle,
-                                          color: isPaid ? Colors.green : Colors.orange,
-                                        ),
-                                      ),
-                                      const SizedBox(width: 6),
-                                      Text(
-                                        isPaid ? "Paid" : "Pending",
-                                        style: TextStyle(
-                                          fontSize: 11,
-                                          fontWeight: FontWeight.bold,
-                                          color: isPaid ? Colors.green.shade700 : Colors.orange.shade800,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 4),
-                            Row(
-                              children: [
-                                Icon(Icons.person_outline, size: 14, color: Colors.grey.shade600),
-                                const SizedBox(width: 4),
-                                Text(
-                                  courseFee['tutor'] ?? 'Instructor',
-                                  style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
-                                ),
-                              ],
-                            ),
-                            const Padding(
-                              padding: EdgeInsets.symmetric(vertical: 12.0),
-                              child: Divider(height: 1, color: Color(0xFFF0F0F0)),
-                            ),
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    const Text("Total", style: TextStyle(fontSize: 10, color: Colors.grey)),
-                                    const SizedBox(height: 2),
-                                    Text("Rs. ${courseFee['totalFee']}", style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
-                                  ],
-                                ),
-                                Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    const Text("Paid", style: TextStyle(fontSize: 10, color: Colors.grey)),
-                                    const SizedBox(height: 2),
-                                    Text("Rs. ${courseFee['paid']}", style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Colors.green)),
-                                  ],
-                                ),
-                                Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    const Text("Remaining", style: TextStyle(fontSize: 10, color: Colors.grey)),
-                                    const SizedBox(height: 2),
-                                    Text("Rs. ${courseFee['remaining']}", style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Colors.red)),
-                                  ],
-                                ),
-                              ],
-                            ),
-                            if (!isPaid) ...[
-                              const SizedBox(height: 16),
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: ElevatedButton(
-                                      style: ElevatedButton.styleFrom(
-                                        backgroundColor: Colors.teal,
-                                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                                      ),
-                                      onPressed: () => _showPaymentDialog(true, currentStudent!, courseFee),
-                                      child: const Text("Pay Full", style: TextStyle(color: Colors.white, fontSize: 12)),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 12),
-                                  Expanded(
-                                    child: OutlinedButton(
-                                      style: OutlinedButton.styleFrom(
-                                        side: const BorderSide(color: Colors.teal),
-                                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                                      ),
-                                      onPressed: () => _showPaymentDialog(false, currentStudent!, courseFee),
-                                      child: const Text("Partial Pay", style: TextStyle(color: Colors.teal, fontSize: 12)),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ],
-                        ),
-                      );
-                    }).toList(),
-                  ],
-                ],
-              ),
             ),
     );
   }
@@ -635,35 +1575,27 @@ class _ParentChildFeeState extends State<ParentChildFee> {
 
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+// import 'dart:convert';
 // import 'package:flutter/material.dart';
 // import 'package:house_of_tutor/ParentChildCourses.dart';
-// import 'package:http/http.dart' as http;
-// import 'dart:convert';
 // import 'package:house_of_tutor/services/api_client.dart';
 
 // class ParentChildFee extends StatefulWidget {
 //   const ParentChildFee({Key? key}) : super(key: key);
 
 //   @override
-//   _ParentChildFeeState createState() => _ParentChildFeeState();
+//   State<ParentChildFee> createState() => _ParentChildFeeState();
 // }
 
 // class _ParentChildFeeState extends State<ParentChildFee> {
+//   static const Color primaryColor = Color(0xFF1E8E7E);
+//   static const Color secondaryColor = Color(0xFF6A1B9A);
+//   static const Color backgroundColor = Color(0xFFF4F6F8);
+//   static const Color textColor = Color(0xFF263238);
+
 //   bool isLoading = true;
+//   bool isSendingPayment = false;
+
 //   Map<String, dynamic> feeData = {};
 //   List<dynamic> childrenList = [];
 //   int? selectedStudentId;
@@ -674,1304 +1606,1478 @@ class _ParentChildFeeState extends State<ParentChildFee> {
 //     fetchChildrenFee();
 //   }
 
+//   // =========================================================
+//   // SAFE JSON HELPERS
+//   // =========================================================
+
+//   dynamic _getValue(
+//     Map<String, dynamic> data,
+//     List<String> possibleKeys, [
+//     dynamic defaultValue,
+//   ]) {
+//     for (final key in possibleKeys) {
+//       if (data.containsKey(key) && data[key] != null) {
+//         return data[key];
+//       }
+//     }
+//     return defaultValue;
+//   }
+
+//   double _toDouble(dynamic value) {
+//     if (value == null) return 0;
+
+//     if (value is num) {
+//       return value.toDouble();
+//     }
+
+//     return double.tryParse(
+//           value.toString().replaceAll(',', '').trim(),
+//         ) ??
+//         0;
+//   }
+
+//   int _toInt(dynamic value) {
+//     if (value == null) return 0;
+//     if (value is int) return value;
+//     if (value is num) return value.toInt();
+
+//     return int.tryParse(value.toString()) ?? 0;
+//   }
+
+//   String _formatNumber(dynamic value) {
+//     final number = _toDouble(value);
+//     final isWholeNumber = number == number.roundToDouble();
+
+//     final text = isWholeNumber
+//         ? number.toStringAsFixed(0)
+//         : number.toStringAsFixed(2);
+
+//     final parts = text.split('.');
+//     final integerPart = parts[0];
+
+//     final formattedInteger = integerPart.replaceAllMapped(
+//       RegExp(r'(\d)(?=(\d{3})+(?!\d))'),
+//       (match) => '${match[1]},',
+//     );
+
+//     if (parts.length == 1 || parts[1] == '00') {
+//       return formattedInteger;
+//     }
+
+//     return '$formattedInteger.${parts[1]}';
+//   }
+
+//   Map<String, dynamic> _decodeResponse(String body) {
+//     if (body.trim().isEmpty) return {};
+
+//     try {
+//       final decoded = jsonDecode(body);
+
+//       if (decoded is Map<String, dynamic>) {
+//         return decoded;
+//       }
+
+//       if (decoded is String) {
+//         return {'message': decoded};
+//       }
+
+//       return {'message': decoded.toString()};
+//     } catch (_) {
+//       // Backend may return plain text instead of JSON.
+//       return {'message': body.trim()};
+//     }
+//   }
+
+//   String _getErrorMessage(String body, int statusCode) {
+//     final data = _decodeResponse(body);
+
+//     final message = _getValue(
+//       data,
+//       ['message', 'Message', 'error', 'Error', 'title'],
+//     );
+
+//     if (message != null && message.toString().trim().isNotEmpty) {
+//       return message.toString();
+//     }
+
+//     final remaining = _getValue(
+//       data,
+//       ['remaining_classes', 'remainingClasses'],
+//     );
+
+//     if (remaining != null) {
+//       return 'Payment could not be completed. Remaining classes: $remaining';
+//     }
+
+//     return 'Request failed. Status code: $statusCode';
+//   }
+
+//   // =========================================================
+//   // FETCH CHILDREN FEE
+//   // =========================================================
+
 //   Future<void> fetchChildrenFee() async {
+//     if (!mounted) return;
+
 //     setState(() {
 //       isLoading = true;
 //     });
 
 //     try {
 //       final response = await ApiClient.get('/api/Parent/children-fee');
+
+//       if (!mounted) return;
+
 //       if (response.statusCode == 200) {
-//         final data = json.decode(response.body);
+//         final data = _decodeResponse(response.body);
+
+//         final rawChildren = _getValue(
+//           data,
+//           ['children', 'Children'],
+//           [],
+//         );
+
+//         final loadedChildren =
+//             rawChildren is List ? rawChildren : <dynamic>[];
+
 //         setState(() {
 //           feeData = data;
-//           childrenList = data['children'] ?? [];
-//           if (childrenList.isNotEmpty) {
-//             // Default to first student if not selected
-//             selectedStudentId ??= childrenList[0]['studentId'];
+//           childrenList = loadedChildren;
+
+//           // Keep the selected child if they still exist.
+//           if (selectedStudentId != null) {
+//             final stillExists = childrenList.any(
+//               (child) =>
+//                   _toInt(
+//                     _getValue(
+//                       Map<String, dynamic>.from(child),
+//                       ['studentId', 'StudentId'],
+//                     ),
+//                   ) ==
+//                   selectedStudentId,
+//             );
+
+//             if (!stillExists) {
+//               selectedStudentId = null;
+//             }
 //           }
+
+//           if (childrenList.isNotEmpty && selectedStudentId == null) {
+//             final firstChild =
+//                 Map<String, dynamic>.from(childrenList.first);
+
+//             selectedStudentId = _toInt(
+//               _getValue(firstChild, ['studentId', 'StudentId']),
+//             );
+//           }
+
 //           isLoading = false;
 //         });
 //       } else {
 //         setState(() {
 //           isLoading = false;
 //         });
-//         final data = json.decode(response.body);
-//         _showSnackBar(data['message'] ?? "Failed to load fee statement.");
+
+//         _showSnackBar(
+//           _getErrorMessage(response.body, response.statusCode),
+//           isError: true,
+//         );
 //       }
 //     } catch (e) {
+//       if (!mounted) return;
+
 //       setState(() {
 //         isLoading = false;
 //       });
-//       _showSnackBar("An error occurred: $e");
+
+//       _showSnackBar('Unable to load fee statement: $e', isError: true);
 //     }
 //   }
+
+//   // =========================================================
+//   // SEND PAYMENT API
+//   // =========================================================
 
 //   Future<void> sendPayment(int feeId, double amount) async {
+//     if (isSendingPayment) return;
+
+//     setState(() {
+//       isSendingPayment = true;
+//     });
+
 //     try {
+//       // Backend:
+//       // POST /api/Parent/send-payment
+//       //
+//       // PaymentRequestDto:
+//       // {
+//       //   "feeId": 1,
+//       //   "amount": 2500
+//       // }
+
 //       final response = await ApiClient.post(
-//         '/send-payment',
-//         jsonEncode({
+//         '/api/Parent/send-payment',
+//         {
 //           'feeId': feeId,
 //           'amount': amount,
-//         }),
+//         },
 //       );
 
-//       if (response.statusCode == 200) {
-//         final data = json.decode(response.body);
-//         _showSnackBar(data['message'] ?? "Payment Sent Successfully.");
-//         fetchChildrenFee(); // Refresh data
+//       if (!mounted) return;
+
+//       final responseData = _decodeResponse(response.body);
+
+//       if (response.statusCode >= 200 &&
+//           response.statusCode < 300) {
+//         final message = _getValue(
+//           responseData,
+//           ['message', 'Message'],
+//           'Payment Sent Successfully.',
+//         );
+
+//         _showSnackBar(message.toString(), isSuccess: true);
+
+//         // Refresh the fee statement after successful payment.
+//         await fetchChildrenFee();
 //       } else {
-//         final data = json.decode(response.body);
-//         _showSnackBar(data['message'] ?? data.toString());
+//         // Handles both JSON and plain-text backend errors.
+//         _showSnackBar(
+//           _getErrorMessage(response.body, response.statusCode),
+//           isError: true,
+//         );
 //       }
 //     } catch (e) {
-//       _showSnackBar("An error occurred: $e");
+//       if (!mounted) return;
+
+//       _showSnackBar('Payment failed: $e', isError: true);
+//     } finally {
+//       if (mounted) {
+//         setState(() {
+//           isSendingPayment = false;
+//         });
+//       }
 //     }
 //   }
 
-//   void _showSnackBar(String message) {
-//     ScaffoldMessenger.of(context).showSnackBar(
-//       SnackBar(content: Text(message)),
-//     );
-//   }
+//   // =========================================================
+//   // PAYMENT DIALOG
+//   // =========================================================
 
-//   void _showPaymentDialog(bool isFullPayment, Map<String, dynamic> selectedChild, dynamic courseFee) {
-//     final TextEditingController amountController = TextEditingController();
-//     final double remainingBalance = (courseFee['remaining'] ?? 0).toDouble();
+//   Future<void> _showPaymentDialog(
+//     bool isFullPayment,
+//     Map<String, dynamic> selectedChild,
+//     Map<String, dynamic> courseFee,
+//   ) async {
+//     final controller = TextEditingController();
+
+//     final remainingBalance = _toDouble(
+//       _getValue(courseFee, ['remaining', 'Remaining'], 0),
+//     );
+
+//     if (remainingBalance <= 0) {
+//       _showSnackBar('There is no remaining balance.', isError: true);
+//       controller.dispose();
+//       return;
+//     }
 
 //     if (isFullPayment) {
-//       amountController.text = remainingBalance.toString();
-//     } else {
-//       amountController.text = "";
+//       controller.text = remainingBalance.toStringAsFixed(2);
 //     }
 
-//     showDialog(
+//     String? validationError;
+
+//     final enteredAmount = await showDialog<double>(
 //       context: context,
-//       builder: (context) {
-//         return AlertDialog(
-//           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-//           title: Column(
-//             children: [
-//               Text(
-//                 isFullPayment ? "Full Fee Payment" : "Partial Fee Payment",
-//                 style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+//       barrierDismissible: false,
+//       builder: (dialogContext) {
+//         return StatefulBuilder(
+//           builder: (context, dialogSetState) {
+//             return Dialog(
+//               shape: RoundedRectangleBorder(
+//                 borderRadius: BorderRadius.circular(22),
 //               ),
-//               const SizedBox(height: 4),
-//               Text(
-//                 selectedChild['studentName'] ?? '',
-//                 style: const TextStyle(fontSize: 13, color: Colors.grey),
-//               ),
-//             ],
-//           ),
-//           content: Column(
-//             mainAxisSize: MainAxisSize.min,
-//             crossAxisAlignment: CrossAxisAlignment.start,
-//             children: [
-//               Container(
-//                 width: double.infinity,
-//                 padding: const EdgeInsets.all(12),
-//                 decoration: BoxDecoration(
-//                   color: Colors.grey.shade50,
-//                   borderRadius: BorderRadius.circular(12),
-//                   border: Border.all(color: Colors.grey.shade200),
-//                 ),
+//               child: Padding(
+//                 padding: const EdgeInsets.all(22),
 //                 child: Column(
+//                   mainAxisSize: MainAxisSize.min,
+//                   crossAxisAlignment: CrossAxisAlignment.start,
 //                   children: [
-//                     const Text("Total Balance Due", style: TextStyle(fontSize: 11, color: Colors.grey)),
-//                     const SizedBox(height: 4),
-//                     Text(
-//                       "Rs. ${remainingBalance.toStringAsFixed(0)}",
-//                       style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.teal),
+//                     Center(
+//                       child: Container(
+//                         height: 54,
+//                         width: 54,
+//                         decoration: BoxDecoration(
+//                           color: primaryColor.withOpacity(0.10),
+//                           borderRadius: BorderRadius.circular(17),
+//                         ),
+//                         child: const Icon(
+//                           Icons.account_balance_wallet_outlined,
+//                           color: primaryColor,
+//                           size: 28,
+//                         ),
+//                       ),
 //                     ),
-//                   ],
-//                 ),
-//               ),
-//               const SizedBox(height: 16),
-//               const Text("Enter Payment Amount", style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.black87)),
-//               const SizedBox(height: 8),
-//               TextField(
-//                 controller: amountController,
-//                 keyboardType: TextInputType.number,
-//                 enabled: !isFullPayment,
-//                 decoration: InputDecoration(
-//                   hintText: "0.00",
-//                   filled: true,
-//                   fillColor: Colors.grey.shade50,
-//                   border: OutlineInputBorder(
-//                     borderRadius: BorderRadius.circular(12),
-//                     borderSide: BorderSide(color: Colors.grey.shade300),
-//                   ),
-//                 ),
-//               ),
-//             ],
-//           ),
-//           actions: [
-//             TextButton(
-//               onPressed: () => Navigator.pop(context),
-//               child: const Text("Cancel", style: TextStyle(color: Colors.grey)),
-//             ),
-//             ElevatedButton(
-//               style: ElevatedButton.styleFrom(
-//                 backgroundColor: Colors.teal,
-//                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-//               ),
-//               onPressed: () {
-//                 final double? enteredAmount = double.tryParse(amountController.text);
-//                 if (enteredAmount == null || enteredAmount <= 0) {
-//                   _showSnackBar("Please enter a valid amount.");
-//                   return;
-//                 }
-//                 if (enteredAmount > remainingBalance) {
-//                   _showSnackBar("Amount exceeds remaining balance.");
-//                   return;
-//                 }
-//                 Navigator.pop(context);
-//                 sendPayment(courseFee['feeId'], enteredAmount);
-//               },
-//               child: const Text("Confirm Payment", style: TextStyle(color: Colors.white)),
-//             ),
-//           ],
-//         );
-//       },
-//     );
-//   }
-
-//   @override
-//   Widget build(BuildContext context) {
-//     Map<String, dynamic>? currentStudent;
-//     if (childrenList.isNotEmpty) {
-//       currentStudent = childrenList.firstWhere(
-//         (child) => child['studentId'] == selectedStudentId,
-//         orElse: () => childrenList[0],
-//       );
-//     }
-
-//     final double totalFamilyFee = (feeData['totalFee'] ?? 0).toDouble();
-//     final double totalFamilyPaid = (feeData['totalPaid'] ?? 0).toDouble();
-//     final double totalFamilyRemaining = (feeData['totalRemaining'] ?? 0).toDouble();
-
-//     return Scaffold(
-//       backgroundColor: const Color(0xFFF8F9FA),
-//       appBar: AppBar(
-//         backgroundColor: Colors.white,
-//         elevation: 0,
-//         leading: IconButton(
-//           icon: const Icon(Icons.arrow_back, color: Colors.teal),
-//           onPressed: () => Navigator.of(context).pop(),
-//         ),
-//         title: Row(
-//           mainAxisSize: MainAxisSize.min,
-//           children: [
-//             Image.asset(
-//               'assets/logo.png',
-//               height: 24,
-//               errorBuilder: (context, error, stackTrace) => const Icon(Icons.school, color: Colors.teal, size: 24),
-//             ),
-//             const SizedBox(width: 8),
-//             const Text(
-//               "House of Tutor",
-//               style: TextStyle(color: Colors.black87, fontSize: 14, fontWeight: FontWeight.bold),
-//             ),
-//           ],
-//         ),
-//         centerTitle: true,
-//       ),
-//       body: isLoading
-//           ? const Center(child: CircularProgressIndicator(color: Colors.teal))
-//           : SingleChildScrollView(
-//               padding: const EdgeInsets.all(16.0),
-//               child: Column(
-//                 crossAxisAlignment: CrossAxisAlignment.start,
-//                 children: [
-//                   const Text(
-//                     "Family Statement",
-//                     style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: Colors.black87),
-//                   ),
-//                   const SizedBox(height: 16),
-
-//                   // Overall Statement Dark Card
-//                   Container(
-//                     padding: const EdgeInsets.all(20),
-//                     decoration: BoxDecoration(
-//                       color: const Color(0xFF1E2430),
-//                       borderRadius: BorderRadius.circular(20),
+//                     const SizedBox(height: 16),
+//                     Center(
+//                       child: Text(
+//                         isFullPayment
+//                             ? 'Full Fee Payment'
+//                             : 'Partial Fee Payment',
+//                         textAlign: TextAlign.center,
+//                         style: const TextStyle(
+//                           fontSize: 19,
+//                           fontWeight: FontWeight.bold,
+//                           color: textColor,
+//                         ),
+//                       ),
 //                     ),
-//                     child: Column(
-//                       crossAxisAlignment: CrossAxisAlignment.start,
-//                       children: [
-//                         Row(
-//                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
-//                           children: [
-//                             const Text(
-//                               "OVERALL STATEMENT",
-//                               style: TextStyle(fontSize: 11, color: Colors.grey, letterSpacing: 1),
-//                             ),
-//                             Container(
-//                               padding: const EdgeInsets.all(8),
-//                               decoration: BoxDecoration(
-//                                 color: Colors.white.withOpacity(0.1),
-//                                 borderRadius: BorderRadius.circular(8),
-//                               ),
-//                               child: const Icon(Icons.account_balance_wallet_outlined, color: Colors.white, size: 18),
-//                             ),
-//                           ],
+//                     const SizedBox(height: 5),
+//                     Center(
+//                       child: Text(
+//                         _getValue(
+//                           selectedChild,
+//                           ['studentName', 'StudentName'],
+//                           'Student',
+//                         ).toString(),
+//                         style: TextStyle(
+//                           fontSize: 13,
+//                           color: Colors.grey.shade600,
 //                         ),
-//                         const SizedBox(height: 4),
-//                         const Text(
-//                           "Total Family Balance",
-//                           style: TextStyle(fontSize: 16, color: Colors.white, fontWeight: FontWeight.w600),
-//                         ),
-//                         const SizedBox(height: 8),
-//                         Text(
-//                           "Rs. ${totalFamilyRemaining.toStringAsFixed(0)}",
-//                           style: const TextStyle(fontSize: 28, color: Colors.white, fontWeight: FontWeight.bold),
-//                         ),
-//                         const Padding(
-//                           padding: EdgeInsets.symmetric(vertical: 16.0),
-//                           child: Divider(color: Colors.white24, height: 1),
-//                         ),
-//                         Row(
-//                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
-//                           children: [
-//                             Column(
-//                               crossAxisAlignment: CrossAxisAlignment.start,
-//                               children: [
-//                                 const Text("Paid", style: TextStyle(fontSize: 12, color: Colors.grey)),
-//                                 const SizedBox(height: 2),
-//                                 Text(
-//                                   "Rs. ${totalFamilyPaid.toStringAsFixed(0)}",
-//                                   style: const TextStyle(fontSize: 15, color: Colors.greenAccent, fontWeight: FontWeight.bold),
-//                                 ),
-//                               ],
-//                             ),
-//                             Container(height: 30, width: 1, color: Colors.white24),
-//                             Column(
-//                               crossAxisAlignment: CrossAxisAlignment.start,
-//                               children: [
-//                                 const Text("Remaining", style: TextStyle(fontSize: 12, color: Colors.grey)),
-//                                 const SizedBox(height: 2),
-//                                 Text(
-//                                   "Rs. ${totalFamilyRemaining.toStringAsFixed(0)}",
-//                                   style: const TextStyle(fontSize: 15, color: Colors.redAccent, fontWeight: FontWeight.bold),
-//                                 ),
-//                               ],
-//                             ),
-//                           ],
-//                         ),
-//                         const SizedBox(height: 16),
-//                         const Center(
-//                           child: Text(
-//                             "Select a student below to view breakdown",
-//                             style: TextStyle(fontSize: 11, color: Colors.grey),
-//                           ),
-//                         ),
-//                       ],
+//                       ),
 //                     ),
-//                   ),
-//                   const SizedBox(height: 20),
+//                     const SizedBox(height: 22),
 
-//                   // Modern Horizontal Student Selector Chips
-//                   const Text(
-//                     "Select Student",
-//                     style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Colors.black87),
-//                   ),
-//                   const SizedBox(height: 10),
-//                   SizedBox(
-//                     height: 50,
-//                     child: ListView.builder(
-//                       scrollDirection: Axis.horizontal,
-//                       itemCount: childrenList.length,
-//                       itemBuilder: (context, index) {
-//                         final child = childrenList[index];
-//                         final bool isSelected = child['studentId'] == selectedStudentId;
-//                         return Padding(
-//                           padding: const EdgeInsets.only(right: 10.0),
-//                           child: ChoiceChip(
-//                             label: Text(child['studentName'] ?? 'Student'),
-//                             selected: isSelected,
-//                             selectedColor: Colors.teal,
-//                             backgroundColor: Colors.white,
-//                             labelStyle: TextStyle(
-//                               color: isSelected ? Colors.white : Colors.black87,
-//                               fontWeight: FontWeight.bold,
-//                               fontSize: 13,
-//                             ),
-//                             shape: RoundedRectangleBorder(
-//                               borderRadius: BorderRadius.circular(25),
-//                               side: BorderSide(
-//                                 color: isSelected ? Colors.teal : Colors.grey.shade300,
-//                               ),
-//                             ),
-//                             onSelected: (bool selected) {
-//                               setState(() {
-//                                 selectedStudentId = child['studentId'];
-//                               });
-//                             },
-//                           ),
-//                         );
-//                       },
-//                     ),
-//                   ),
-//                   const SizedBox(height: 16),
-
-//                   // Selected Student Breakdown Summary Card
-//                   if (currentStudent != null) ...[
+//                     // Remaining balance
 //                     Container(
+//                       width: double.infinity,
 //                       padding: const EdgeInsets.all(16),
 //                       decoration: BoxDecoration(
-//                         color: Colors.white,
-//                         borderRadius: BorderRadius.circular(16),
+//                         color: backgroundColor,
+//                         borderRadius: BorderRadius.circular(15),
 //                         border: Border.all(color: Colors.grey.shade200),
-//                         boxShadow: [
-//                           BoxShadow(
-//                             color: Colors.grey.withOpacity(0.05),
-//                             blurRadius: 6,
-//                             offset: const Offset(0, 2),
-//                           ),
-//                         ],
 //                       ),
 //                       child: Column(
-//                         crossAxisAlignment: CrossAxisAlignment.start,
 //                         children: [
-//                           Row(
-//                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
-//                             children: [
-//                               Text(
-//                                 "${currentStudent['studentName']}'s Breakdown",
-//                                 style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Colors.black87),
-//                               ),
-//                               Container(
-//                                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-//                                 decoration: BoxDecoration(
-//                                   color: Colors.teal.shade50,
-//                                   borderRadius: BorderRadius.circular(8),
-//                                 ),
-//                                 child: Text(
-//                                   "Fee Overview",
-//                                   style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.teal.shade700),
-//                                 ),
-//                               ),
-//                             ],
+//                           Text(
+//                             'REMAINING BALANCE',
+//                             style: TextStyle(
+//                               color: Colors.grey.shade600,
+//                               fontSize: 10,
+//                               fontWeight: FontWeight.bold,
+//                               letterSpacing: 1,
+//                             ),
 //                           ),
-//                           const Padding(
-//                             padding: EdgeInsets.symmetric(vertical: 12.0),
-//                             child: Divider(height: 1, color: Color(0xFFF0F0F0)),
-//                           ),
-//                           Row(
-//                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
-//                             children: [
-//                               Column(
-//                                 crossAxisAlignment: CrossAxisAlignment.start,
-//                                 children: [
-//                                   const Text("Total", style: TextStyle(fontSize: 11, color: Colors.grey)),
-//                                   const SizedBox(height: 2),
-//                                   Text(
-//                                     "Rs. ${currentStudent['totalFee']}",
-//                                     style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Colors.black87),
-//                                   ),
-//                                 ],
-//                               ),
-//                               Column(
-//                                 crossAxisAlignment: CrossAxisAlignment.start,
-//                                 children: [
-//                                   const Text("Paid", style: TextStyle(fontSize: 11, color: Colors.grey)),
-//                                   const SizedBox(height: 2),
-//                                   Text(
-//                                     "Rs. ${currentStudent['totalPaid']}",
-//                                     style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Colors.green),
-//                                   ),
-//                                 ],
-//                               ),
-//                               Column(
-//                                 crossAxisAlignment: CrossAxisAlignment.start,
-//                                 children: [
-//                                   const Text("Remaining", style: TextStyle(fontSize: 11, color: Colors.grey)),
-//                                   const SizedBox(height: 2),
-//                                   Text(
-//                                     "Rs. ${currentStudent['totalRemaining']}",
-//                                     style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Colors.red),
-//                                   ),
-//                                 ],
-//                               ),
-//                             ],
+//                           const SizedBox(height: 7),
+//                           Text(
+//                             'Rs. ${_formatNumber(remainingBalance)}',
+//                             style: const TextStyle(
+//                               color: primaryColor,
+//                               fontSize: 25,
+//                               fontWeight: FontWeight.bold,
+//                             ),
 //                           ),
 //                         ],
 //                       ),
 //                     ),
 //                     const SizedBox(height: 20),
 
-//                     // Course Breakdown Header
 //                     const Text(
-//                       "Course Breakdown",
-//                       style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Colors.black87),
+//                       'Payment Amount',
+//                       style: TextStyle(
+//                         fontWeight: FontWeight.w600,
+//                         fontSize: 13,
+//                         color: textColor,
+//                       ),
 //                     ),
-//                     const SizedBox(height: 12),
+//                     const SizedBox(height: 9),
 
-//                     // Courses list builder
-//                     ...(currentStudent['courses'] as List<dynamic>).map((courseFee) {
-//                       final bool isPaid = (courseFee['remaining'] ?? 0) <= 0;
-//                       return Container(
-//                         margin: const EdgeInsets.only(bottom: 16),
-//                         padding: const EdgeInsets.all(16),
-//                         decoration: BoxDecoration(
-//                           color: Colors.white,
-//                           borderRadius: BorderRadius.circular(16),
-//                           border: Border.all(color: Colors.grey.shade200),
-//                           boxShadow: [
-//                             BoxShadow(
-//                               color: Colors.grey.withOpacity(0.05),
-//                               blurRadius: 6,
-//                               offset: const Offset(0, 2),
-//                             ),
-//                           ],
+//                     TextField(
+//                       controller: controller,
+//                       enabled: !isFullPayment,
+//                       keyboardType: const TextInputType.numberWithOptions(
+//                         decimal: true,
+//                       ),
+//                       decoration: InputDecoration(
+//                         prefixText: 'Rs. ',
+//                         hintText: 'Enter amount',
+//                         filled: true,
+//                         fillColor: Colors.grey.shade50,
+//                         errorText: validationError,
+//                         contentPadding: const EdgeInsets.symmetric(
+//                           horizontal: 15,
+//                           vertical: 15,
 //                         ),
-//                         child: Column(
-//                           crossAxisAlignment: CrossAxisAlignment.start,
-//                           children: [
-//                             Row(
-//                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
-//                               children: [
-//                                 Text(
-//                                   courseFee['course'] ?? 'Course',
-//                                   style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.black87),
-//                                 ),
-//                                 Container(
-//                                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-//                                   decoration: BoxDecoration(
-//                                     color: isPaid ? Colors.green.shade50 : Colors.orange.shade50,
-//                                     borderRadius: BorderRadius.circular(12),
-//                                   ),
-//                                   child: Row(
-//                                     mainAxisSize: MainAxisSize.min,
-//                                     children: [
-//                                       Container(
-//                                         width: 6,
-//                                         height: 6,
-//                                         decoration: BoxDecoration(
-//                                           shape: BoxShape.circle,
-//                                           color: isPaid ? Colors.green : Colors.orange,
-//                                         ),
-//                                       ),
-//                                       const SizedBox(width: 6),
-//                                       Text(
-//                                         isPaid ? "Paid" : "Pending",
-//                                         style: TextStyle(
-//                                           fontSize: 11,
-//                                           fontWeight: FontWeight.bold,
-//                                           color: isPaid ? Colors.green.shade700 : Colors.orange.shade800,
-//                                         ),
-//                                       ),
-//                                     ],
-//                                   ),
-//                                 ),
-//                               ],
-//                             ),
-//                             const SizedBox(height: 4),
-//                             Row(
-//                               children: [
-//                                 Icon(Icons.person_outline, size: 14, color: Colors.grey.shade600),
-//                                 const SizedBox(width: 4),
-//                                 Text(
-//                                   courseFee['tutor'] ?? 'Instructor',
-//                                   style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
-//                                 ),
-//                               ],
-//                             ),
-//                             const Padding(
-//                               padding: EdgeInsets.symmetric(vertical: 12.0),
-//                               child: Divider(height: 1, color: Color(0xFFF0F0F0)),
-//                             ),
-//                             Row(
-//                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
-//                               children: [
-//                                 Column(
-//                                   crossAxisAlignment: CrossAxisAlignment.start,
-//                                   children: [
-//                                     const Text("Total", style: TextStyle(fontSize: 10, color: Colors.grey)),
-//                                     const SizedBox(height: 2),
-//                                     Text("Rs. ${courseFee['totalFee']}", style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
-//                                   ],
-//                                 ),
-//                                 Column(
-//                                   crossAxisAlignment: CrossAxisAlignment.start,
-//                                   children: [
-//                                     const Text("Paid", style: TextStyle(fontSize: 10, color: Colors.grey)),
-//                                     const SizedBox(height: 2),
-//                                     Text("Rs. ${courseFee['paid']}", style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Colors.green)),
-//                                   ],
-//                                 ),
-//                                 Column(
-//                                   crossAxisAlignment: CrossAxisAlignment.start,
-//                                   children: [
-//                                     const Text("Remaining", style: TextStyle(fontSize: 10, color: Colors.grey)),
-//                                     const SizedBox(height: 2),
-//                                     Text("Rs. ${courseFee['remaining']}", style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Colors.red)),
-//                                   ],
-//                                 ),
-//                               ],
-//                             ),
-//                             if (!isPaid) ...[
-//                               const SizedBox(height: 16),
-//                               Row(
-//                                 children: [
-//                                   Expanded(
-//                                     child: ElevatedButton(
-//                                       style: ElevatedButton.styleFrom(
-//                                         backgroundColor: Colors.teal,
-//                                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-//                                       ),
-//                                       onPressed: () => _showPaymentDialog(true, currentStudent!, courseFee),
-//                                       child: const Text("Pay Full", style: TextStyle(color: Colors.white, fontSize: 12)),
-//                                     ),
-//                                   ),
-//                                   const SizedBox(width: 12),
-//                                   Expanded(
-//                                     child: OutlinedButton(
-//                                       style: OutlinedButton.styleFrom(
-//                                         side: const BorderSide(color: Colors.teal),
-//                                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-//                                       ),
-//                                       onPressed: () => _showPaymentDialog(false, currentStudent!, courseFee),
-//                                       child: const Text("Partial Pay", style: TextStyle(color: Colors.teal, fontSize: 12)),
-//                                     ),
-//                                   ),
-//                                 ],
+//                         border: OutlineInputBorder(
+//                           borderRadius: BorderRadius.circular(12),
+//                         ),
+//                         enabledBorder: OutlineInputBorder(
+//                           borderRadius: BorderRadius.circular(12),
+//                           borderSide: BorderSide(
+//                             color: Colors.grey.shade300,
+//                           ),
+//                         ),
+//                         focusedBorder: OutlineInputBorder(
+//                           borderRadius: BorderRadius.circular(12),
+//                           borderSide: const BorderSide(
+//                             color: primaryColor,
+//                             width: 1.5,
+//                           ),
+//                         ),
+//                       ),
+//                     ),
+
+//                     if (isFullPayment) ...[
+//                       const SizedBox(height: 8),
+//                       Text(
+//                         'The full remaining balance will be submitted.',
+//                         style: TextStyle(
+//                           fontSize: 11,
+//                           color: Colors.grey.shade600,
+//                         ),
+//                       ),
+//                     ],
+
+//                     const SizedBox(height: 24),
+
+//                     Row(
+//                       children: [
+//                         Expanded(
+//                           child: OutlinedButton(
+//                             onPressed: () {
+//                               Navigator.pop(dialogContext);
+//                             },
+//                             style: OutlinedButton.styleFrom(
+//                               foregroundColor: Colors.grey.shade700,
+//                               padding: const EdgeInsets.symmetric(
+//                                 vertical: 13,
 //                               ),
-//                             ],
-//                           ],
+//                               side: BorderSide(
+//                                 color: Colors.grey.shade300,
+//                               ),
+//                               shape: RoundedRectangleBorder(
+//                                 borderRadius: BorderRadius.circular(11),
+//                               ),
+//                             ),
+//                             child: const Text('Cancel'),
+//                           ),
 //                         ),
-//                       );
-//                     }).toList(),
+//                         const SizedBox(width: 12),
+//                         Expanded(
+//                           child: ElevatedButton(
+//                             onPressed: () {
+//                               final amount = double.tryParse(
+//                                 controller.text.trim(),
+//                               );
+
+//                               if (amount == null || amount <= 0) {
+//                                 dialogSetState(() {
+//                                   validationError =
+//                                       'Enter a valid payment amount.';
+//                                 });
+//                                 return;
+//                               }
+
+//                               if (amount > remainingBalance) {
+//                                 dialogSetState(() {
+//                                   validationError =
+//                                       'Amount exceeds remaining balance.';
+//                                 });
+//                                 return;
+//                               }
+
+//                               dialogSetState(() {
+//                                 validationError = null;
+//                               });
+
+//                               Navigator.pop(dialogContext, amount);
+//                             },
+//                             style: ElevatedButton.styleFrom(
+//                               backgroundColor: primaryColor,
+//                               foregroundColor: Colors.white,
+//                               padding: const EdgeInsets.symmetric(
+//                                 vertical: 13,
+//                               ),
+//                               elevation: 0,
+//                               shape: RoundedRectangleBorder(
+//                                 borderRadius: BorderRadius.circular(11),
+//                               ),
+//                             ),
+//                             child: const Text(
+//                               'Continue',
+//                               style: TextStyle(
+//                                 fontWeight: FontWeight.bold,
+//                               ),
+//                             ),
+//                           ),
+//                         ),
+//                       ],
+//                     ),
 //                   ],
-//                 ],
+//                 ),
 //               ),
+//             );
+//           },
+//         );
+//       },
+//     );
+
+//     controller.dispose();
+
+//     if (enteredAmount == null || !mounted) return;
+
+//     final feeId = _toInt(
+//       _getValue(courseFee, ['feeId', 'FeeId']),
+//     );
+
+//     if (feeId <= 0) {
+//       _showSnackBar(
+//         'Invalid fee ID. Please refresh and try again.',
+//         isError: true,
+//       );
+//       return;
+//     }
+
+//     await sendPayment(feeId, enteredAmount);
+//   }
+
+//   // =========================================================
+//   // SNACKBAR
+//   // =========================================================
+
+//   void _showSnackBar(
+//     String message, {
+//     bool isError = false,
+//     bool isSuccess = false,
+//   }) {
+//     if (!mounted) return;
+
+//     final color = isError
+//         ? Colors.red.shade700
+//         : isSuccess
+//             ? Colors.green.shade700
+//             : primaryColor;
+
+//     ScaffoldMessenger.of(context)
+//       ..hideCurrentSnackBar()
+//       ..showSnackBar(
+//         SnackBar(
+//           content: Text(
+//             message,
+//             style: const TextStyle(
+//               color: Colors.white,
+//               fontWeight: FontWeight.w500,
+//             ),
+//           ),
+//           backgroundColor: color,
+//           behavior: SnackBarBehavior.floating,
+//           margin: const EdgeInsets.all(14),
+//           shape: RoundedRectangleBorder(
+//             borderRadius: BorderRadius.circular(12),
+//           ),
+//         ),
+//       );
+//   }
+
+//   // =========================================================
+//   // REUSABLE WIDGETS
+//   // =========================================================
+
+//   Widget _buildLogo({double size = 38}) {
+//     return Container(
+//       height: size,
+//       width: size,
+//       padding: const EdgeInsets.all(4),
+//       decoration: BoxDecoration(
+//         color: primaryColor.withOpacity(0.08),
+//         borderRadius: BorderRadius.circular(12),
+//       ),
+//       child: Image.asset(
+//         'assets/images/logo.png',
+//         fit: BoxFit.contain,
+//         errorBuilder: (context, error, stackTrace) {
+//           return const Icon(
+//             Icons.school_rounded,
+//             color: primaryColor,
+//             size: 27,
+//           );
+//         },
+//       ),
+//     );
+//   }
+
+//   Widget _buildSectionTitle(String title, {String? subtitle}) {
+//     return Column(
+//       crossAxisAlignment: CrossAxisAlignment.start,
+//       children: [
+//         Text(
+//           title,
+//           style: const TextStyle(
+//             fontSize: 17,
+//             fontWeight: FontWeight.bold,
+//             color: textColor,
+//           ),
+//         ),
+//         if (subtitle != null) ...[
+//           const SizedBox(height: 4),
+//           Text(
+//             subtitle,
+//             style: TextStyle(
+//               fontSize: 12,
+//               color: Colors.grey.shade600,
+//             ),
+//           ),
+//         ],
+//       ],
+//     );
+//   }
+
+//   Widget _buildSummaryValue(
+//     String label,
+//     dynamic value,
+//     Color valueColor,
+//   ) {
+//     return Expanded(
+//       child: Column(
+//         crossAxisAlignment: CrossAxisAlignment.start,
+//         children: [
+//           Text(
+//             label,
+//             style: TextStyle(
+//               fontSize: 11,
+//               color: Colors.white.withOpacity(0.65),
+//             ),
+//           ),
+//           const SizedBox(height: 6),
+//           FittedBox(
+//             fit: BoxFit.scaleDown,
+//             alignment: Alignment.centerLeft,
+//             child: Text(
+//               'Rs. ${_formatNumber(value)}',
+//               style: TextStyle(
+//                 color: valueColor,
+//                 fontSize: 15,
+//                 fontWeight: FontWeight.bold,
+//               ),
+//             ),
+//           ),
+//         ],
+//       ),
+//     );
+//   }
+
+//   Widget _buildStudentSummary(Map<String, dynamic> student) {
+//     final totalFee = _getValue(student, ['totalFee', 'TotalFee'], 0);
+//     final totalPaid = _getValue(student, ['totalPaid', 'TotalPaid'], 0);
+//     final totalRemaining =
+//         _getValue(student, ['totalRemaining', 'TotalRemaining'], 0);
+
+//     return Container(
+//       padding: const EdgeInsets.all(17),
+//       decoration: BoxDecoration(
+//         color: Colors.white,
+//         borderRadius: BorderRadius.circular(18),
+//         border: Border.all(color: Colors.grey.shade200),
+//         boxShadow: [
+//           BoxShadow(
+//             color: Colors.black.withOpacity(0.025),
+//             blurRadius: 12,
+//             offset: const Offset(0, 4),
+//           ),
+//         ],
+//       ),
+//       child: Column(
+//         crossAxisAlignment: CrossAxisAlignment.start,
+//         children: [
+//           Row(
+//             children: [
+//               Container(
+//                 height: 40,
+//                 width: 40,
+//                 decoration: BoxDecoration(
+//                   color: primaryColor.withOpacity(0.10),
+//                   borderRadius: BorderRadius.circular(12),
+//                 ),
+//                 child: const Icon(
+//                   Icons.person_outline_rounded,
+//                   color: primaryColor,
+//                 ),
+//               ),
+//               const SizedBox(width: 11),
+//               Expanded(
+//                 child: Text(
+//                   '${_getValue(student, ['studentName', 'StudentName'], 'Student')}\u2019s Fee Summary',
+//                   style: const TextStyle(
+//                     fontWeight: FontWeight.bold,
+//                     fontSize: 15,
+//                     color: textColor,
+//                   ),
+//                 ),
+//               ),
+//             ],
+//           ),
+//           const Padding(
+//             padding: EdgeInsets.symmetric(vertical: 15),
+//             child: Divider(height: 1),
+//           ),
+//           Row(
+//             children: [
+//               _buildStudentAmount('Total Fee', totalFee, textColor),
+//               _buildStudentAmount('Paid', totalPaid, Colors.green.shade700),
+//               _buildStudentAmount(
+//                 'Remaining',
+//                 totalRemaining,
+//                 Colors.red.shade700,
+//               ),
+//             ],
+//           ),
+//         ],
+//       ),
+//     );
+//   }
+
+//   Widget _buildStudentAmount(
+//     String title,
+//     dynamic amount,
+//     Color color,
+//   ) {
+//     return Expanded(
+//       child: Column(
+//         crossAxisAlignment: CrossAxisAlignment.start,
+//         children: [
+//           Text(
+//             title,
+//             style: TextStyle(
+//               fontSize: 11,
+//               color: Colors.grey.shade600,
+//             ),
+//           ),
+//           const SizedBox(height: 5),
+//           FittedBox(
+//             fit: BoxFit.scaleDown,
+//             alignment: Alignment.centerLeft,
+//             child: Text(
+//               'Rs. ${_formatNumber(amount)}',
+//               style: TextStyle(
+//                 fontSize: 13,
+//                 fontWeight: FontWeight.bold,
+//                 color: color,
+//               ),
+//             ),
+//           ),
+//         ],
+//       ),
+//     );
+//   }
+
+//   Widget _buildCourseCard(
+//     Map<String, dynamic> student,
+//     Map<String, dynamic> courseFee,
+//   ) {
+//     final totalFee = _toDouble(
+//       _getValue(courseFee, ['totalFee', 'TotalFee'], 0),
+//     );
+
+//     final paid = _toDouble(
+//       _getValue(courseFee, ['paid', 'Paid'], 0),
+//     );
+
+//     final remaining = _toDouble(
+//       _getValue(courseFee, ['remaining', 'Remaining'], 0),
+//     );
+
+//     final isPaid = remaining <= 0;
+//     final courseName = _getValue(
+//       courseFee,
+//       ['course', 'Course'],
+//       'Course',
+//     ).toString();
+
+//     final tutorName = _getValue(
+//       courseFee,
+//       ['tutor', 'Tutor'],
+//       'Instructor',
+//     ).toString();
+
+//     return Container(
+//       margin: const EdgeInsets.only(bottom: 14),
+//       padding: const EdgeInsets.all(17),
+//       decoration: BoxDecoration(
+//         color: Colors.white,
+//         borderRadius: BorderRadius.circular(18),
+//         border: Border.all(color: Colors.grey.shade200),
+//         boxShadow: [
+//           BoxShadow(
+//             color: Colors.black.withOpacity(0.025),
+//             blurRadius: 10,
+//             offset: const Offset(0, 3),
+//           ),
+//         ],
+//       ),
+//       child: Column(
+//         crossAxisAlignment: CrossAxisAlignment.start,
+//         children: [
+//           Row(
+//             crossAxisAlignment: CrossAxisAlignment.start,
+//             children: [
+//               Container(
+//                 height: 43,
+//                 width: 43,
+//                 decoration: BoxDecoration(
+//                   color: secondaryColor.withOpacity(0.08),
+//                   borderRadius: BorderRadius.circular(13),
+//                 ),
+//                 child: const Icon(
+//                   Icons.menu_book_rounded,
+//                   color: secondaryColor,
+//                   size: 22,
+//                 ),
+//               ),
+//               const SizedBox(width: 12),
+//               Expanded(
+//                 child: Column(
+//                   crossAxisAlignment: CrossAxisAlignment.start,
+//                   children: [
+//                     Text(
+//                       courseName,
+//                       style: const TextStyle(
+//                         fontSize: 15,
+//                         fontWeight: FontWeight.bold,
+//                         color: textColor,
+//                       ),
+//                     ),
+//                     const SizedBox(height: 5),
+//                     Row(
+//                       children: [
+//                         Icon(
+//                           Icons.person_outline,
+//                           size: 14,
+//                           color: Colors.grey.shade600,
+//                         ),
+//                         const SizedBox(width: 4),
+//                         Expanded(
+//                           child: Text(
+//                             tutorName,
+//                             style: TextStyle(
+//                               fontSize: 12,
+//                               color: Colors.grey.shade600,
+//                             ),
+//                           ),
+//                         ),
+//                       ],
+//                     ),
+//                   ],
+//                 ),
+//               ),
+//               Container(
+//                 padding: const EdgeInsets.symmetric(
+//                   horizontal: 10,
+//                   vertical: 6,
+//                 ),
+//                 decoration: BoxDecoration(
+//                   color: isPaid
+//                       ? Colors.green.shade50
+//                       : Colors.orange.shade50,
+//                   borderRadius: BorderRadius.circular(20),
+//                 ),
+//                 child: Text(
+//                   isPaid ? 'Paid' : 'Pending',
+//                   style: TextStyle(
+//                     fontSize: 11,
+//                     fontWeight: FontWeight.bold,
+//                     color: isPaid
+//                         ? Colors.green.shade700
+//                         : Colors.orange.shade800,
+//                   ),
+//                 ),
+//               ),
+//             ],
+//           ),
+
+//           const SizedBox(height: 18),
+
+//           // Course fee details
+//           Container(
+//             padding: const EdgeInsets.all(13),
+//             decoration: BoxDecoration(
+//               color: backgroundColor,
+//               borderRadius: BorderRadius.circular(13),
+//             ),
+//             child: Row(
+//               children: [
+//                 _buildCourseAmount('Total Fee', totalFee, textColor),
+//                 _buildCourseAmount('Paid', paid, Colors.green.shade700),
+//                 _buildCourseAmount(
+//                   'Remaining',
+//                   remaining,
+//                   isPaid ? Colors.green.shade700 : Colors.red.shade700,
+//                 ),
+//               ],
+//             ),
+//           ),
+
+//           if (!isPaid) ...[
+//             const SizedBox(height: 16),
+//             Row(
+//               children: [
+//                 Expanded(
+//                   child: ElevatedButton.icon(
+//                     onPressed: isSendingPayment
+//                         ? null
+//                         : () => _showPaymentDialog(
+//                               true,
+//                               student,
+//                               courseFee,
+//                             ),
+//                     icon: const Icon(
+//                       Icons.check_circle_outline,
+//                       size: 17,
+//                     ),
+//                     label: const Text('Pay Full'),
+//                     style: ElevatedButton.styleFrom(
+//                       backgroundColor: primaryColor,
+//                       foregroundColor: Colors.white,
+//                       disabledBackgroundColor: Colors.grey.shade300,
+//                       elevation: 0,
+//                       padding: const EdgeInsets.symmetric(vertical: 13),
+//                       shape: RoundedRectangleBorder(
+//                         borderRadius: BorderRadius.circular(11),
+//                       ),
+//                     ),
+//                   ),
+//                 ),
+//                 const SizedBox(width: 10),
+//                 Expanded(
+//                   child: OutlinedButton.icon(
+//                     onPressed: isSendingPayment
+//                         ? null
+//                         : () => _showPaymentDialog(
+//                               false,
+//                               student,
+//                               courseFee,
+//                             ),
+//                     icon: const Icon(
+//                       Icons.payments_outlined,
+//                       size: 17,
+//                     ),
+//                     label: const Text('Partial Pay'),
+//                     style: OutlinedButton.styleFrom(
+//                       foregroundColor: primaryColor,
+//                       side: const BorderSide(color: primaryColor),
+//                       padding: const EdgeInsets.symmetric(vertical: 13),
+//                       shape: RoundedRectangleBorder(
+//                         borderRadius: BorderRadius.circular(11),
+//                       ),
+//                     ),
+//                   ),
+//                 ),
+//               ],
+//             ),
+//           ] else ...[
+//             const SizedBox(height: 13),
+//             Row(
+//               children: [
+//                 Icon(
+//                   Icons.verified_rounded,
+//                   size: 17,
+//                   color: Colors.green.shade700,
+//                 ),
+//                 const SizedBox(width: 7),
+//                 Text(
+//                   'This course fee has been fully paid.',
+//                   style: TextStyle(
+//                     fontSize: 12,
+//                     color: Colors.green.shade700,
+//                     fontWeight: FontWeight.w600,
+//                   ),
+//                 ),
+//               ],
+//             ),
+//           ],
+//         ],
+//       ),
+//     );
+//   }
+
+//   Widget _buildCourseAmount(
+//     String title,
+//     double amount,
+//     Color color,
+//   ) {
+//     return Expanded(
+//       child: Column(
+//         crossAxisAlignment: CrossAxisAlignment.start,
+//         children: [
+//           Text(
+//             title,
+//             style: TextStyle(
+//               fontSize: 10,
+//               color: Colors.grey.shade600,
+//             ),
+//           ),
+//           const SizedBox(height: 5),
+//           FittedBox(
+//             fit: BoxFit.scaleDown,
+//             alignment: Alignment.centerLeft,
+//             child: Text(
+//               'Rs. ${_formatNumber(amount)}',
+//               style: TextStyle(
+//                 fontSize: 12,
+//                 fontWeight: FontWeight.bold,
+//                 color: color,
+//               ),
+//             ),
+//           ),
+//         ],
+//       ),
+//     );
+//   }
+
+//   Widget _buildEmptyState() {
+//     return Center(
+//       child: Padding(
+//         padding: const EdgeInsets.symmetric(
+//           horizontal: 30,
+//           vertical: 65,
+//         ),
+//         child: Column(
+//           children: [
+//             Container(
+//               height: 85,
+//               width: 85,
+//               decoration: BoxDecoration(
+//                 color: primaryColor.withOpacity(0.08),
+//                 borderRadius: BorderRadius.circular(25),
+//               ),
+//               child: const Icon(
+//                 Icons.receipt_long_outlined,
+//                 size: 42,
+//                 color: primaryColor,
+//               ),
+//             ),
+//             const SizedBox(height: 18),
+//             const Text(
+//               'No Fee Records Found',
+//               style: TextStyle(
+//                 fontSize: 18,
+//                 fontWeight: FontWeight.bold,
+//                 color: textColor,
+//               ),
+//             ),
+//             const SizedBox(height: 8),
+//             Text(
+//               'There are currently no fee records available for your children.',
+//               textAlign: TextAlign.center,
+//               style: TextStyle(
+//                 fontSize: 13,
+//                 height: 1.5,
+//                 color: Colors.grey.shade600,
+//               ),
+//             ),
+//             const SizedBox(height: 20),
+//             OutlinedButton.icon(
+//               onPressed: fetchChildrenFee,
+//               icon: const Icon(Icons.refresh),
+//               label: const Text('Refresh'),
+//               style: OutlinedButton.styleFrom(
+//                 foregroundColor: primaryColor,
+//               ),
+//             ),
+//           ],
+//         ),
+//       ),
+//     );
+//   }
+
+//   // =========================================================
+//   // MAIN UI
+//   // =========================================================
+
+//   @override
+//   Widget build(BuildContext context) {
+//     final totalFamilyFee = _getValue(
+//       feeData,
+//       ['totalFee', 'TotalFee'],
+//       0,
+//     );
+
+//     final totalFamilyPaid = _getValue(
+//       feeData,
+//       ['totalPaid', 'TotalPaid'],
+//       0,
+//     );
+
+//     final totalFamilyRemaining = _getValue(
+//       feeData,
+//       ['totalRemaining', 'TotalRemaining'],
+//       0,
+//     );
+
+//     Map<String, dynamic>? currentStudent;
+
+//     if (childrenList.isNotEmpty) {
+//       for (final child in childrenList) {
+//         final childMap = Map<String, dynamic>.from(child);
+//         final childId = _toInt(
+//           _getValue(childMap, ['studentId', 'StudentId']),
+//         );
+
+//         if (childId == selectedStudentId) {
+//           currentStudent = childMap;
+//           break;
+//         }
+//       }
+
+//       currentStudent ??= Map<String, dynamic>.from(childrenList.first);
+//     }
+
+//     final courses = currentStudent == null
+//         ? <dynamic>[]
+//         : (_getValue(
+//               currentStudent!,
+//               ['courses', 'Courses'],
+//               [],
+//             ) as List<dynamic>);
+
+//     return Scaffold(
+//       backgroundColor: backgroundColor,
+//       appBar: AppBar(
+//         backgroundColor: Colors.white,
+//         elevation: 0,
+//         surfaceTintColor: Colors.white,
+//         leading: IconButton(
+//           icon: const Icon(
+//             Icons.arrow_back_rounded,
+//             color: textColor,
+//           ),
+//           onPressed: () => Navigator.of(context).pop(),
+//         ),
+//         title: Row(
+//           mainAxisSize: MainAxisSize.min,
+//           children: [
+//             _buildLogo(size: 35),
+//             const SizedBox(width: 10),
+//             const Column(
+//               crossAxisAlignment: CrossAxisAlignment.start,
+//               children: [
+//                 Text(
+//                   'House of Tutor',
+//                   style: TextStyle(
+//                     fontSize: 15,
+//                     fontWeight: FontWeight.bold,
+//                     color: textColor,
+//                   ),
+//                 ),
+//                 Text(
+//                   'Family Fee Statement',
+//                   style: TextStyle(
+//                     fontSize: 10,
+//                     color: Colors.grey,
+//                     fontWeight: FontWeight.normal,
+//                   ),
+//                 ),
+//               ],
+//             ),
+//           ],
+//         ),
+//         actions: [
+//           IconButton(
+//             tooltip: 'Refresh',
+//             onPressed: isLoading ? null : fetchChildrenFee,
+//             icon: const Icon(
+//               Icons.refresh_rounded,
+//               color: primaryColor,
+//             ),
+//           ),
+//           const SizedBox(width: 5),
+//         ],
+//       ),
+//       body: isLoading
+//           ? const Center(
+//               child: CircularProgressIndicator(
+//                 color: primaryColor,
+//               ),
+//             )
+//           : RefreshIndicator(
+//               color: primaryColor,
+//               onRefresh: fetchChildrenFee,
+//               child: childrenList.isEmpty
+//                   ? ListView(
+//                       children: [
+//                         _buildEmptyState(),
+//                       ],
+//                     )
+//                   : SingleChildScrollView(
+//                       physics: const AlwaysScrollableScrollPhysics(),
+//                       padding: const EdgeInsets.fromLTRB(17, 20, 17, 30),
+//                       child: Column(
+//                         crossAxisAlignment: CrossAxisAlignment.start,
+//                         children: [
+//                           // Page heading
+//                           const Text(
+//                             'Family Statement',
+//                             style: TextStyle(
+//                               fontSize: 23,
+//                               fontWeight: FontWeight.bold,
+//                               color: textColor,
+//                             ),
+//                           ),
+//                           const SizedBox(height: 5),
+//                           Text(
+//                             'Manage and review your children\u2019s course payments.',
+//                             style: TextStyle(
+//                               fontSize: 12,
+//                               color: Colors.grey.shade600,
+//                             ),
+//                           ),
+//                           const SizedBox(height: 20),
+
+//                           // Overall family summary
+//                           Container(
+//                             width: double.infinity,
+//                             padding: const EdgeInsets.all(20),
+//                             decoration: BoxDecoration(
+//                               gradient: const LinearGradient(
+//                                 colors: [
+//                                   Color(0xFF173D45),
+//                                   Color(0xFF1E8E7E),
+//                                 ],
+//                                 begin: Alignment.topLeft,
+//                                 end: Alignment.bottomRight,
+//                               ),
+//                               borderRadius: BorderRadius.circular(21),
+//                               boxShadow: [
+//                                 BoxShadow(
+//                                   color: primaryColor.withOpacity(0.20),
+//                                   blurRadius: 16,
+//                                   offset: const Offset(0, 7),
+//                                 ),
+//                               ],
+//                             ),
+//                             child: Column(
+//                               crossAxisAlignment: CrossAxisAlignment.start,
+//                               children: [
+//                                 Row(
+//                                   mainAxisAlignment:
+//                                       MainAxisAlignment.spaceBetween,
+//                                   children: [
+//                                     Text(
+//                                       'FAMILY OVERVIEW',
+//                                       style: TextStyle(
+//                                         color: Colors.white.withOpacity(0.75),
+//                                         fontSize: 10,
+//                                         fontWeight: FontWeight.bold,
+//                                         letterSpacing: 1.3,
+//                                       ),
+//                                     ),
+//                                     Container(
+//                                       padding: const EdgeInsets.all(9),
+//                                       decoration: BoxDecoration(
+//                                         color: Colors.white.withOpacity(0.14),
+//                                         borderRadius:
+//                                             BorderRadius.circular(11),
+//                                       ),
+//                                       child: const Icon(
+//                                         Icons.account_balance_wallet_outlined,
+//                                         color: Colors.white,
+//                                         size: 21,
+//                                       ),
+//                                     ),
+//                                   ],
+//                                 ),
+//                                 const SizedBox(height: 18),
+//                                 Text(
+//                                   'Total Remaining Balance',
+//                                   style: TextStyle(
+//                                     color: Colors.white.withOpacity(0.8),
+//                                     fontSize: 12,
+//                                   ),
+//                                 ),
+//                                 const SizedBox(height: 5),
+//                                 FittedBox(
+//                                   fit: BoxFit.scaleDown,
+//                                   child: Text(
+//                                     'Rs. ${_formatNumber(totalFamilyRemaining)}',
+//                                     style: const TextStyle(
+//                                       color: Colors.white,
+//                                       fontSize: 30,
+//                                       fontWeight: FontWeight.bold,
+//                                     ),
+//                                   ),
+//                                 ),
+//                                 const SizedBox(height: 20),
+//                                 Container(
+//                                   height: 1,
+//                                   color: Colors.white.withOpacity(0.20),
+//                                 ),
+//                                 const SizedBox(height: 17),
+//                                 Row(
+//                                   children: [
+//                                     _buildSummaryValue(
+//                                       'Total Fee',
+//                                       totalFamilyFee,
+//                                       Colors.white,
+//                                     ),
+//                                     Container(
+//                                       height: 35,
+//                                       width: 1,
+//                                       color: Colors.white.withOpacity(0.2),
+//                                     ),
+//                                     const SizedBox(width: 14),
+//                                     _buildSummaryValue(
+//                                       'Total Paid',
+//                                       totalFamilyPaid,
+//                                       const Color(0xFFB9F6CA),
+//                                     ),
+//                                     Container(
+//                                       height: 35,
+//                                       width: 1,
+//                                       color: Colors.white.withOpacity(0.2),
+//                                     ),
+//                                     const SizedBox(width: 14),
+//                                     _buildSummaryValue(
+//                                       'Remaining',
+//                                       totalFamilyRemaining,
+//                                       const Color(0xFFFFCDD2),
+//                                     ),
+//                                   ],
+//                                 ),
+//                               ],
+//                             ),
+//                           ),
+
+//                           const SizedBox(height: 26),
+
+//                           // Student selector
+//                           _buildSectionTitle(
+//                             'Select Student',
+//                             subtitle:
+//                                 'Choose a child to view their course fees.',
+//                           ),
+//                           const SizedBox(height: 13),
+
+//                           SizedBox(
+//                             height: 48,
+//                             child: ListView.separated(
+//                               scrollDirection: Axis.horizontal,
+//                               itemCount: childrenList.length,
+//                               separatorBuilder: (_, __) =>
+//                                   const SizedBox(width: 9),
+//                               itemBuilder: (context, index) {
+//                                 final child = Map<String, dynamic>.from(
+//                                   childrenList[index],
+//                                 );
+
+//                                 final childId = _toInt(
+//                                   _getValue(
+//                                     child,
+//                                     ['studentId', 'StudentId'],
+//                                   ),
+//                                 );
+
+//                                 final childName = _getValue(
+//                                   child,
+//                                   ['studentName', 'StudentName'],
+//                                   'Student',
+//                                 ).toString();
+
+//                                 final isSelected =
+//                                     childId == selectedStudentId;
+
+//                                 return ChoiceChip(
+//                                   avatar: Icon(
+//                                     Icons.person_rounded,
+//                                     size: 17,
+//                                     color: isSelected
+//                                         ? Colors.white
+//                                         : primaryColor,
+//                                   ),
+//                                   label: Text(childName),
+//                                   selected: isSelected,
+//                                   showCheckmark: false,
+//                                   selectedColor: primaryColor,
+//                                   backgroundColor: Colors.white,
+//                                   labelStyle: TextStyle(
+//                                     color: isSelected
+//                                         ? Colors.white
+//                                         : textColor,
+//                                     fontSize: 12,
+//                                     fontWeight: FontWeight.w600,
+//                                   ),
+//                                   side: BorderSide(
+//                                     color: isSelected
+//                                         ? primaryColor
+//                                         : Colors.grey.shade300,
+//                                   ),
+//                                   shape: RoundedRectangleBorder(
+//                                     borderRadius: BorderRadius.circular(25),
+//                                   ),
+//                                   onSelected: (_) {
+//                                     setState(() {
+//                                       selectedStudentId = childId;
+//                                     });
+//                                   },
+//                                 );
+//                               },
+//                             ),
+//                           ),
+
+//                           const SizedBox(height: 20),
+
+//                           if (currentStudent != null) ...[
+//                             _buildStudentSummary(currentStudent!),
+//                             const SizedBox(height: 25),
+
+//                             _buildSectionTitle(
+//                               'Course Breakdown',
+//                               subtitle:
+//                                   'Payment details for each enrolled course.',
+//                             ),
+//                             const SizedBox(height: 13),
+
+//                             if (courses.isEmpty)
+//                               Container(
+//                                 width: double.infinity,
+//                                 padding: const EdgeInsets.all(22),
+//                                 decoration: BoxDecoration(
+//                                   color: Colors.white,
+//                                   borderRadius: BorderRadius.circular(16),
+//                                   border: Border.all(
+//                                     color: Colors.grey.shade200,
+//                                   ),
+//                                 ),
+//                                 child: Column(
+//                                   children: [
+//                                     Icon(
+//                                       Icons.menu_book_outlined,
+//                                       color: Colors.grey.shade400,
+//                                       size: 35,
+//                                     ),
+//                                     const SizedBox(height: 10),
+//                                     Text(
+//                                       'No course fee records found.',
+//                                       style: TextStyle(
+//                                         color: Colors.grey.shade600,
+//                                         fontSize: 13,
+//                                       ),
+//                                     ),
+//                                   ],
+//                                 ),
+//                               )
+//                             else
+//                               ...courses.map((course) {
+//                                 final courseMap =
+//                                     Map<String, dynamic>.from(course);
+
+//                                 return _buildCourseCard(
+//                                   currentStudent!,
+//                                   courseMap,
+//                                 );
+//                               }).toList(),
+//                           ],
+//                         ],
+//                       ),
+//                     ),
 //             ),
 //     );
 //   }
 // }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-// // import 'dart:convert';
-
-// // import 'package:flutter/material.dart';
-// // import 'package:house_of_tutor/services/api_client.dart';
-
-// // class ParentChildFee extends StatefulWidget {
-// //   final int studentId;
-
-// //   const ParentChildFee({
-// //     Key? key,
-// //     required this.studentId,
-// //   }) : super(key: key);
-
-// //   @override
-// //   State<ParentChildFee> createState() => _ParentChildFeeState();
-// // }
-
-// // class _ParentChildFeeState extends State<ParentChildFee> {
-// //   bool isLoading = true;
-// //   bool isSending = false;
-
-// //   List<FeeModel> feeList = [];
-
-// //   @override
-// //   void initState() {
-// //     super.initState();
-// //     loadFees();
-// //   }
-
-// //   //--------------------------------------------
-// //   // Load Child Fee
-// //   //--------------------------------------------
-// //   Future<void> loadFees() async {
-// //     setState(() {
-// //       isLoading = true;
-// //     });
-
-// //     try {
-// //       final response = await ApiClient.get(
-// //         "Parent/child-fee/${widget.studentId}",
-// //       );
-
-// //       if (response.statusCode == 200) {
-// //         final List data = jsonDecode(response.body);
-
-// //         feeList = data
-// //             .map((e) => FeeModel.fromJson(e))
-// //             .toList();
-
-// //         setState(() {});
-// //       } else {
-// //         ScaffoldMessenger.of(context).showSnackBar(
-// //           SnackBar(
-// //             content: Text("Unable to load fee details"),
-// //           ),
-// //         );
-// //       }
-// //     } catch (e) {
-// //       ScaffoldMessenger.of(context).showSnackBar(
-// //         SnackBar(
-// //           content: Text(e.toString()),
-// //         ),
-// //       );
-// //     }
-
-// //     setState(() {
-// //       isLoading = false;
-// //     });
-// //   }
-
-// //   //--------------------------------------------
-// //   // Send Payment API
-// //   //--------------------------------------------
-// //   Future<void> sendPayment({
-// //     required int feeId,
-// //     required double amount,
-// //   }) async {
-// //     setState(() {
-// //       isSending = true;
-// //     });
-
-// //     try {
-// //       final response = await ApiClient.post(
-// //         "Parent/send-payment",
-// //         {
-// //           "feeId": feeId,
-// //           "amount": amount,
-// //         },
-// //       );
-
-// //       if (response.statusCode == 200) {
-// //         Navigator.pop(context);
-
-// //         ScaffoldMessenger.of(context).showSnackBar(
-// //           const SnackBar(
-// //             backgroundColor: Colors.green,
-// //             content: Text("Payment Sent Successfully"),
-// //           ),
-// //         );
-
-// //         await loadFees();
-// //       } else {
-// //         final body = jsonDecode(response.body);
-
-// //         ScaffoldMessenger.of(context).showSnackBar(
-// //           SnackBar(
-// //             content: Text(
-// //               body["message"]?.toString() ??
-// //                   "Unable to send payment",
-// //             ),
-// //           ),
-// //         );
-// //       }
-// //     } catch (e) {
-// //       ScaffoldMessenger.of(context).showSnackBar(
-// //         SnackBar(
-// //           content: Text(e.toString()),
-// //         ),
-// //       );
-// //     }
-
-// //     setState(() {
-// //       isSending = false;
-// //     });
-// //   }
-
-// //   //--------------------------------------------
-// //   // Currency
-// //   //--------------------------------------------
-// //   String formatAmount(num value) {
-// //     return value.toStringAsFixed(0);
-// //   }
-
-// //   //--------------------------------------------
-// //   // Payment Dialog
-// //   //--------------------------------------------
-// //   //--------------------------------------------
-// // // Payment Dialog
-// // //--------------------------------------------
-// // Future<void> showPaymentDialog(
-// //   FeeModel fee,
-// //   bool fullPayment,
-// // ) async {
-// //   final TextEditingController amountController =
-// //       TextEditingController();
-
-// //   if (fullPayment) {
-// //     amountController.text = fee.remaining.toStringAsFixed(0);
-// //   }
-
-// //   await showDialog(
-// //     context: context,
-// //     barrierDismissible: false,
-// //     builder: (context) {
-// //       return StatefulBuilder(
-// //         builder: (context, setStateDialog) {
-// //           return AlertDialog(
-// //             shape: RoundedRectangleBorder(
-// //               borderRadius: BorderRadius.circular(18),
-// //             ),
-// //             title: Row(
-// //               children: [
-// //                 Icon(
-// //                   fullPayment
-// //                       ? Icons.payments
-// //                       : Icons.account_balance_wallet,
-// //                   color: Colors.teal,
-// //                 ),
-// //                 const SizedBox(width: 10),
-// //                 Text(
-// //                   fullPayment
-// //                       ? "Full Payment"
-// //                       : "Partial Payment",
-// //                 ),
-// //               ],
-// //             ),
-// //             content: SingleChildScrollView(
-// //               child: Column(
-// //                 mainAxisSize: MainAxisSize.min,
-// //                 crossAxisAlignment:
-// //                     CrossAxisAlignment.start,
-// //                 children: [
-
-// //                   Text(
-// //                     "Course",
-// //                     style: TextStyle(
-// //                       color: Colors.grey.shade700,
-// //                     ),
-// //                   ),
-
-// //                   const SizedBox(height: 5),
-
-// //                   Text(
-// //                     fee.course,
-// //                     style: const TextStyle(
-// //                       fontSize: 18,
-// //                       fontWeight: FontWeight.bold,
-// //                     ),
-// //                   ),
-
-// //                   const SizedBox(height: 18),
-
-// //                   Text(
-// //                     "Remaining Amount",
-// //                     style: TextStyle(
-// //                       color: Colors.grey.shade700,
-// //                     ),
-// //                   ),
-
-// //                   const SizedBox(height: 5),
-
-// //                   Text(
-// //                     "Rs. ${formatAmount(fee.remaining)}",
-// //                     style: const TextStyle(
-// //                       color: Colors.deepOrange,
-// //                       fontWeight: FontWeight.bold,
-// //                       fontSize: 18,
-// //                     ),
-// //                   ),
-
-// //                   const SizedBox(height: 25),
-
-// //                   TextField(
-// //                     controller: amountController,
-// //                     keyboardType:
-// //                         const TextInputType.numberWithOptions(
-// //                       decimal: true,
-// //                     ),
-// //                     readOnly: fullPayment,
-// //                     decoration: InputDecoration(
-// //                       labelText: "Enter Amount",
-// //                       hintText: "Amount",
-// //                       prefixText: "Rs. ",
-// //                       border: OutlineInputBorder(
-// //                         borderRadius:
-// //                             BorderRadius.circular(12),
-// //                       ),
-// //                     ),
-// //                   ),
-// //                 ],
-// //               ),
-// //             ),
-// //             actions: [
-
-// //               TextButton(
-// //                 onPressed: isSending
-// //                     ? null
-// //                     : () {
-// //                         Navigator.pop(context);
-// //                       },
-// //                 child: const Text("Cancel"),
-// //               ),
-
-// //               ElevatedButton(
-// //                 style: ElevatedButton.styleFrom(
-// //                   backgroundColor: Colors.teal,
-// //                 ),
-// //                 onPressed: isSending
-// //                     ? null
-// //                     : () async {
-// //                         if (amountController.text
-// //                             .trim()
-// //                             .isEmpty) {
-// //                           ScaffoldMessenger.of(context)
-// //                               .showSnackBar(
-// //                             const SnackBar(
-// //                               content:
-// //                                   Text("Enter amount"),
-// //                             ),
-// //                           );
-// //                           return;
-// //                         }
-
-// //                         double amount =
-// //                             double.tryParse(
-// //                                   amountController.text,
-// //                                 ) ??
-// //                                 0;
-
-// //                         if (amount <= 0) {
-// //                           ScaffoldMessenger.of(context)
-// //                               .showSnackBar(
-// //                             const SnackBar(
-// //                               content: Text(
-// //                                   "Invalid amount"),
-// //                             ),
-// //                           );
-// //                           return;
-// //                         }
-
-// //                         if (amount >
-// //                             fee.remaining) {
-// //                           ScaffoldMessenger.of(context)
-// //                               .showSnackBar(
-// //                             SnackBar(
-// //                               content: Text(
-// //                                 "Amount cannot exceed Rs. ${formatAmount(fee.remaining)}",
-// //                               ),
-// //                             ),
-// //                           );
-// //                           return;
-// //                         }
-
-// //                         await sendPayment(
-// //                           feeId: fee.feeId,
-// //                           amount: amount,
-// //                         );
-// //                       },
-// //                 child: isSending
-// //                     ? const SizedBox(
-// //                         height: 20,
-// //                         width: 20,
-// //                         child:
-// //                             CircularProgressIndicator(
-// //                           strokeWidth: 2,
-// //                           color: Colors.white,
-// //                         ),
-// //                       )
-// //                     : Text(
-// //                         fullPayment
-// //                             ? "Send Full Payment"
-// //                             : "Send Payment",
-// //                       ),
-// //               ),
-// //             ],
-// //           );
-// //         },
-// //       );
-// //     },
-// //   );
-// // }
-
-// //  @override
-// // Widget build(BuildContext context) {
-// //   return Scaffold(
-// //     backgroundColor: const Color(0xffF4F6F8),
-// //     appBar: AppBar(
-// //       elevation: 0,
-// //       backgroundColor: Colors.white,
-// //       centerTitle: true,
-// //       iconTheme: const IconThemeData(color: Colors.black),
-// //       title: const Text(
-// //         "Fee Details",
-// //         style: TextStyle(
-// //           color: Colors.teal,
-// //           fontWeight: FontWeight.bold,
-// //         ),
-// //       ),
-// //     ),
-// //     body: isLoading
-// //         ? const Center(
-// //             child: CircularProgressIndicator(),
-// //           )
-// //         : feeList.isEmpty
-// //             ? const Center(
-// //                 child: Text(
-// //                   "No Fee Found",
-// //                   style: TextStyle(
-// //                     fontSize: 18,
-// //                     fontWeight: FontWeight.w500,
-// //                   ),
-// //                 ),
-// //               )
-// //             : RefreshIndicator(
-// //                 onRefresh: loadFees,
-// //                 child: ListView.builder(
-// //                   padding: const EdgeInsets.all(16),
-// //                   itemCount: feeList.length,
-// //                   itemBuilder: (context, index) {
-// //                     final fee = feeList[index];
-
-// //                     return Card(
-// //                       elevation: 6,
-// //                       margin: const EdgeInsets.only(bottom: 20),
-// //                       shape: RoundedRectangleBorder(
-// //                         borderRadius: BorderRadius.circular(18),
-// //                       ),
-// //                       child: Padding(
-// //                         padding: const EdgeInsets.all(18),
-// //                         child: Column(
-// //                           crossAxisAlignment: CrossAxisAlignment.start,
-// //                           children: [
-
-// //                             //------------------------------------
-// //                             // Course + Status
-// //                             //------------------------------------
-
-// //                             Row(
-// //                               children: [
-
-// //                                 Expanded(
-// //                                   child: Text(
-// //                                     fee.course,
-// //                                     style: const TextStyle(
-// //                                       fontSize: 22,
-// //                                       fontWeight: FontWeight.bold,
-// //                                     ),
-// //                                   ),
-// //                                 ),
-
-// //                                 Container(
-// //                                   padding: const EdgeInsets.symmetric(
-// //                                     horizontal: 14,
-// //                                     vertical: 7,
-// //                                   ),
-// //                                   decoration: BoxDecoration(
-// //                                     color: fee.remaining == 0
-// //                                         ? Colors.green
-// //                                         : Colors.orange,
-// //                                     borderRadius:
-// //                                         BorderRadius.circular(25),
-// //                                   ),
-// //                                   child: Row(
-// //                                     children: [
-// //                                       Icon(
-// //                                         fee.remaining == 0
-// //                                             ? Icons.check_circle
-// //                                             : Icons.access_time,
-// //                                         color: Colors.white,
-// //                                         size: 16,
-// //                                       ),
-// //                                       const SizedBox(width: 6),
-// //                                       Text(
-// //                                         fee.remaining == 0
-// //                                             ? "Paid"
-// //                                             : "Pending",
-// //                                         style: const TextStyle(
-// //                                           color: Colors.white,
-// //                                           fontWeight: FontWeight.bold,
-// //                                         ),
-// //                                       ),
-// //                                     ],
-// //                                   ),
-// //                                 ),
-// //                               ],
-// //                             ),
-
-// //                             const SizedBox(height: 18),
-
-// //                             //------------------------------------
-// //                             // Tutor
-// //                             //------------------------------------
-
-// //                             Row(
-// //                               children: [
-
-// //                                 CircleAvatar(
-// //                                   radius: 18,
-// //                                   backgroundColor:
-// //                                       Colors.teal.withOpacity(.15),
-// //                                   child: const Icon(
-// //                                     Icons.person,
-// //                                     color: Colors.teal,
-// //                                   ),
-// //                                 ),
-
-// //                                 const SizedBox(width: 10),
-
-// //                                 Expanded(
-// //                                   child: Text(
-// //                                     fee.tutor,
-// //                                     style: const TextStyle(
-// //                                       fontSize: 17,
-// //                                     ),
-// //                                   ),
-// //                                 ),
-// //                               ],
-// //                             ),
-
-// //                             const SizedBox(height: 18),
-
-// //                             const Divider(),
-
-// //                             const SizedBox(height: 8),
-
-// //                             //------------------------------------
-// //                             // Total Fee
-// //                             //------------------------------------
-
-// //                             Row(
-// //                               children: [
-
-// //                                 const Icon(
-// //                                   Icons.payments,
-// //                                   color: Colors.grey,
-// //                                 ),
-
-// //                                 const SizedBox(width: 10),
-
-// //                                 const Expanded(
-// //                                   child: Text(
-// //                                     "Total Fee",
-// //                                     style: TextStyle(
-// //                                       color: Colors.grey,
-// //                                       fontSize: 16,
-// //                                     ),
-// //                                   ),
-// //                                 ),
-
-// //                                 Text(
-// //                                   "Rs. ${formatAmount(fee.totalFee)}",
-// //                                   style: const TextStyle(
-// //                                     fontSize: 18,
-// //                                     fontWeight: FontWeight.bold,
-// //                                   ),
-// //                                 ),
-// //                               ],
-// //                             ),
-
-// //                             const SizedBox(height: 15),
-
-// //                             //------------------------------------
-// //                             // Paid
-// //                             //------------------------------------
-
-// //                             Row(
-// //                               children: [
-
-// //                                 const Icon(
-// //                                   Icons.check_circle,
-// //                                   color: Colors.green,
-// //                                 ),
-
-// //                                 const SizedBox(width: 10),
-
-// //                                 const Expanded(
-// //                                   child: Text(
-// //                                     "Paid",
-// //                                     style: TextStyle(
-// //                                       color: Colors.grey,
-// //                                       fontSize: 16,
-// //                                     ),
-// //                                   ),
-// //                                 ),
-
-// //                                 Text(
-// //                                   "Rs. ${formatAmount(fee.paid)}",
-// //                                   style: const TextStyle(
-// //                                     fontSize: 18,
-// //                                     color: Colors.green,
-// //                                     fontWeight: FontWeight.bold,
-// //                                   ),
-// //                                 ),
-// //                               ],
-// //                             ),
-
-// //                             const SizedBox(height: 15),
-
-// //                             //------------------------------------
-// //                             // Remaining
-// //                             //------------------------------------
-
-// //                             Row(
-// //                               children: [
-
-// //                                 const Icon(
-// //                                   Icons.warning,
-// //                                   color: Colors.deepOrange,
-// //                                 ),
-
-// //                                 const SizedBox(width: 10),
-
-// //                                 const Expanded(
-// //                                   child: Text(
-// //                                     "Remaining",
-// //                                     style: TextStyle(
-// //                                       color: Colors.grey,
-// //                                       fontSize: 16,
-// //                                     ),
-// //                                   ),
-// //                                 ),
-
-// //                                 Text(
-// //                                   "Rs. ${formatAmount(fee.remaining)}",
-// //                                   style: const TextStyle(
-// //                                     fontSize: 18,
-// //                                     color: Colors.deepOrange,
-// //                                     fontWeight: FontWeight.bold,
-// //                                   ),
-// //                                 ),
-// //                               ],
-// //                             ),
-
-// //                             const SizedBox(height: 28),
-
-// //                             //------------------------------------
-// //                             // Full Payment Button
-// //                             //------------------------------------
-
-// //                             SizedBox(
-// //                               width: double.infinity,
-// //                               height: 52,
-// //                               child: ElevatedButton.icon(
-// //                                 style: ElevatedButton.styleFrom(
-// //                                   backgroundColor:
-// //                                       const Color(0xff2E7D32),
-// //                                   shape: RoundedRectangleBorder(
-// //                                     borderRadius:
-// //                                         BorderRadius.circular(12),
-// //                                   ),
-// //                                 ),
-// //                                 onPressed: fee.remaining == 0
-// //                                     ? null
-// //                                     : () {
-// //                                         showPaymentDialog(
-// //                                           fee,
-// //                                           true,
-// //                                         );
-// //                                       },
-// //                                 icon: const Icon(Icons.payments),
-// //                                 label: const Text(
-// //                                   "Send Full Payment",
-// //                                   style: TextStyle(
-// //                                     fontSize: 17,
-// //                                     fontWeight: FontWeight.bold,
-// //                                   ),
-// //                                 ),
-// //                               ),
-// //                             ),
-
-// //                             const SizedBox(height: 14),
-
-// //                             //------------------------------------
-// //                             // Partial Payment Button
-// //                             //------------------------------------
-
-// //                             SizedBox(
-// //                               width: double.infinity,
-// //                               height: 52,
-// //                               child: ElevatedButton.icon(
-// //                                 style: ElevatedButton.styleFrom(
-// //                                   backgroundColor: Colors.teal,
-// //                                   shape: RoundedRectangleBorder(
-// //                                     borderRadius:
-// //                                         BorderRadius.circular(12),
-// //                                   ),
-// //                                 ),
-// //                                 onPressed: fee.remaining == 0
-// //                                     ? null
-// //                                     : () {
-// //                                         showPaymentDialog(
-// //                                           fee,
-// //                                           false,
-// //                                         );
-// //                                       },
-// //                                 icon: const Icon(Icons.account_balance_wallet),
-// //                                 label: const Text(
-// //                                   "Send Partial Payment",
-// //                                   style: TextStyle(
-// //                                     fontSize: 17,
-// //                                     fontWeight: FontWeight.bold,
-// //                                   ),
-// //                                 ),
-// //                               ),
-// //                             ),
-// //                           ],
-// //                         ),
-// //                       ),
-// //                     );
-// //                   },
-// //                 ),
-// //               ),
-// //   );
-// // }
-// // }
-
-// // //////////////////////////////////////////////////////////////
-// // // MODEL
-// // //////////////////////////////////////////////////////////////
-
-// // class FeeModel {
-// //   final int feeId;
-// //   final int courseId;
-// //   final String course;
-// //   final String tutor;
-// //   final double totalFee;
-// //   final double paid;
-// //   final double remaining;
-
-// //   FeeModel({
-// //     required this.feeId,
-// //     required this.courseId,
-// //     required this.course,
-// //     required this.tutor,
-// //     required this.totalFee,
-// //     required this.paid,
-// //     required this.remaining,
-// //   });
-
-// //   factory FeeModel.fromJson(Map<String, dynamic> json) {
-// //     return FeeModel(
-// //       feeId: json["feeId"] ?? 0,
-// //       courseId: json["courseId"] ?? 0,
-// //       course: json["course"] ?? "",
-// //       tutor: json["tutor"] ?? "",
-// //       totalFee: (json["totalFee"] ?? 0).toDouble(),
-// //       paid: (json["paid"] ?? 0).toDouble(),
-// //       remaining: (json["remaining"] ?? 0).toDouble(),
-// //     );
-// //   }
-// // }

@@ -473,3 +473,49 @@ VALUES
     '123',
     'Admin'
 );
+--changing Tutor table
+ALTER TABLE Tutor
+ADD
+    unblock_request_status VARCHAR(20) NULL,
+    unblock_request_reason VARCHAR(1000) NULL,
+    unblock_requested_at DATETIME NULL,
+    unblock_admin_remarks VARCHAR(1000) NULL,
+    unblock_reviewed_at DATETIME NULL,
+    unblock_reviewed_by INT NULL;
+
+ALTER TABLE Tutor
+ADD CONSTRAINT FK_Tutor_UnblockReviewedBy
+FOREIGN KEY (unblock_reviewed_by)
+REFERENCES Users(user_id);
+
+ALTER TABLE Tutor
+ADD CONSTRAINT CK_Tutor_UnblockRequestStatus
+CHECK (
+    unblock_request_status IS NULL
+    OR unblock_request_status IN ('Pending', 'Approved', 'Rejected')
+);
+
+--changing student table
+
+ALTER TABLE Student
+ADD
+    unblock_request_status VARCHAR(20) NULL,
+    unblock_request_reason VARCHAR(1000) NULL,
+    unblock_requested_at DATETIME NULL,
+    unblock_admin_remarks VARCHAR(1000) NULL,
+    unblock_reviewed_at DATETIME NULL,
+    unblock_reviewed_by INT NULL;
+
+-- Admin user who reviews the request
+ALTER TABLE Student
+ADD CONSTRAINT FK_Student_UnblockReviewedBy
+FOREIGN KEY (unblock_reviewed_by)
+REFERENCES Users(user_id);
+
+-- Only allow valid request statuses
+ALTER TABLE Student
+ADD CONSTRAINT CK_Student_UnblockRequestStatus
+CHECK (
+    unblock_request_status IS NULL
+    OR unblock_request_status IN ('Pending', 'Approved', 'Rejected')
+);

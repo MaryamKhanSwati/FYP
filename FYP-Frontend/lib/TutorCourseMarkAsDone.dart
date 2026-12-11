@@ -1,4 +1,3 @@
-
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -12,15 +11,19 @@ class TutorCourseMarkAsDone extends StatefulWidget {
       _TutorCourseMarkAsDoneState();
 }
 
-class _TutorCourseMarkAsDoneState
-    extends State<TutorCourseMarkAsDone> {
-
+class _TutorCourseMarkAsDoneState extends State<TutorCourseMarkAsDone> {
   // =========================================================
   // COLORS
   // =========================================================
 
-  final Color primaryColor = const Color(0xFF009688);
-  final Color backgroundColor = const Color(0xFFF5F7FA);
+  static const Color primaryColor = Color(0xFF1E8E7E);
+  static const Color darkColor = Color(0xFF173B38);
+  static const Color backgroundColor = Color(0xFFF4F7F9);
+  static const Color textColor = Color(0xFF253238);
+  static const Color mutedColor = Color(0xFF78868B);
+
+  // Valid grades (same as the backend)
+  static const List<String> gradeOptions = ['A', 'B', 'C', 'D', 'F'];
 
   // =========================================================
   // STATE VARIABLES
@@ -28,6 +31,9 @@ class _TutorCourseMarkAsDoneState
 
   bool isLoading = false;
   bool isSubmitting = false;
+
+  // The course currently being finalized (shows a spinner on it only)
+  String? submittingKey;
 
   List<dynamic> coursesList = [];
 
@@ -38,7 +44,7 @@ class _TutorCourseMarkAsDoneState
   }
 
   // =========================================================
-  // SAFE JSON DECODING
+  // SAFE HELPERS
   // =========================================================
 
   dynamic _decodeResponse(String body) {
@@ -49,27 +55,17 @@ class _TutorCourseMarkAsDoneState
     }
   }
 
-  // =========================================================
-  // GET API MESSAGE
-  // =========================================================
-
-  String _getErrorMessage(
-    dynamic decoded,
-    String fallback,
-  ) {
+  String _getErrorMessage(dynamic decoded, String fallback) {
     if (decoded is Map) {
-      final message =
-          decoded['message'] ??
+      final message = decoded['message'] ??
           decoded['Message'] ??
           decoded['error'] ??
           decoded['title'];
 
-      if (message != null &&
-          message.toString().trim().isNotEmpty) {
+      if (message != null && message.toString().trim().isNotEmpty) {
         return message.toString();
       }
 
-      // Handle ASP.NET validation response.
       final errors = decoded['errors'];
 
       if (errors is Map) {
@@ -77,9 +73,7 @@ class _TutorCourseMarkAsDoneState
 
         for (final value in errors.values) {
           if (value is List) {
-            messages.addAll(
-              value.map((e) => e.toString()),
-            );
+            messages.addAll(value.map((e) => e.toString()));
           } else {
             messages.add(value.toString());
           }
@@ -91,17 +85,12 @@ class _TutorCourseMarkAsDoneState
       }
     }
 
-    if (decoded is String &&
-        decoded.trim().isNotEmpty) {
+    if (decoded is String && decoded.trim().isNotEmpty) {
       return decoded;
     }
 
     return fallback;
   }
-
-  // =========================================================
-  // GET INTEGER SAFELY
-  // =========================================================
 
   int _getInt(dynamic value) {
     if (value is int) return value;
@@ -110,35 +99,19 @@ class _TutorCourseMarkAsDoneState
     return int.tryParse(value?.toString() ?? '') ?? 0;
   }
 
-  // =========================================================
-  // GET DECIMAL SAFELY
-  // =========================================================
-
   double _getDouble(dynamic value) {
     if (value is num) return value.toDouble();
 
-    return double.tryParse(
-          value?.toString() ?? '',
-        ) ??
-        0.0;
+    return double.tryParse(value?.toString() ?? '') ?? 0.0;
   }
 
-  // =========================================================
-  // GET STRING SAFELY
-  // =========================================================
-
-  String _getString(
-    dynamic value, [
-    String fallback = '',
-  ]) {
+  String _getString(dynamic value, [String fallback = '']) {
     if (value == null) return fallback;
 
-    return value.toString();
-  }
+    final text = value.toString();
 
-  // =========================================================
-  // GET BOOLEAN SAFELY
-  // =========================================================
+    return text == 'null' ? fallback : text;
+  }
 
   bool _getBool(dynamic value) {
     if (value is bool) return value;
@@ -147,11 +120,21 @@ class _TutorCourseMarkAsDoneState
     return value?.toString().toLowerCase() == 'true';
   }
 
+  int _getStudentId(Map item) {
+    return _getInt(
+      item['student_id'] ?? item['studentId'] ?? item['StudentId'],
+    );
+  }
+
+  int _getCourseId(Map item) {
+    return _getInt(
+      item['course_id'] ?? item['courseId'] ?? item['CourseId'],
+    );
+  }
+
   // =========================================================
   // FETCH COURSES API
-  //
-  // GET:
-  // /api/Tutor/my-courses-for-mark-as-done
+  // GET /api/Tutor/my-courses-for-mark-as-done
   // =========================================================
 
   Future<void> fetchCoursesForMarkDone() async {
@@ -166,29 +149,22 @@ class _TutorCourseMarkAsDoneState
         "/api/Tutor/my-courses-for-mark-as-done",
       );
 
-      debugPrint(
-        "COURSES STATUS: ${response.statusCode}",
-      );
-
-      debugPrint(
-        "COURSES RESPONSE: ${response.body}",
-      );
+      debugPrint("COURSES STATUS: ${response.statusCode}");
+      debugPrint("COURSES RESPONSE: ${response.body}");
 
       if (!mounted) return;
 
-      if (response.statusCode == 200) {
-        final decoded = _decodeResponse(
-          utf8.decode(response.bodyBytes),
-        );
+      final decoded = _decodeResponse(
+        utf8.decode(response.bodyBytes),
+      );
 
+      if (response.statusCode == 200) {
         List<dynamic> result = [];
 
         if (decoded is List) {
           result = decoded;
         } else if (decoded is Map) {
-          final data =
-              decoded['data'] ??
-              decoded['courses'];
+          final data = decoded['data'] ?? decoded['courses'];
 
           if (data is List) {
             result = data;
@@ -199,10 +175,6 @@ class _TutorCourseMarkAsDoneState
           coursesList = result;
         });
       } else {
-        final decoded = _decodeResponse(
-          utf8.decode(response.bodyBytes),
-        );
-
         _showMessage(
           _getErrorMessage(
             decoded,
@@ -214,12 +186,7 @@ class _TutorCourseMarkAsDoneState
     } catch (e) {
       debugPrint("FETCH COURSES ERROR: $e");
 
-      if (!mounted) return;
-
-      _showMessage(
-        "Error loading courses: $e",
-        isError: true,
-      );
+      _showMessage("Error loading courses: $e", isError: true);
     } finally {
       if (mounted) {
         setState(() {
@@ -230,203 +197,312 @@ class _TutorCourseMarkAsDoneState
   }
 
   // =========================================================
-  // GET STUDENT ID
-  // =========================================================
-
-  int _getStudentId(Map item) {
-    return _getInt(
-      item['student_id'] ??
-          item['studentId'] ??
-          item['StudentId'],
-    );
-  }
-
-  // =========================================================
-  // GET COURSE ID
-  // =========================================================
-
-  int _getCourseId(Map item) {
-    return _getInt(
-      item['course_id'] ??
-          item['courseId'] ??
-          item['CourseId'],
-    );
-  }
-
-  // =========================================================
-  // SHOW COURSE COMPLETION DIALOG
+  // GRADE DIALOG
+  //
+  // The grade is chosen with buttons (A, B, C, D, F), so:
+  //  - no TextEditingController (no red "disposed" error screen)
+  //  - the grade is always valid and never empty
   // =========================================================
 
   Future<void> _showMarkDoneDialog(
     int studentId,
     int courseId,
+    String studentName,
     String courseName,
   ) async {
     if (isSubmitting) return;
 
-    final TextEditingController gradeController =
-        TextEditingController();
+    String? selectedGrade;
 
     final String? grade = await showDialog<String>(
       context: context,
-      barrierDismissible: true,
       builder: (dialogContext) {
-        return AlertDialog(
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(18),
-          ),
-
-          title: const Text(
-            "Finalize Course",
-            style: TextStyle(
-              fontWeight: FontWeight.bold,
-              fontSize: 19,
-            ),
-          ),
-
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                courseName,
-                style: const TextStyle(
-                  fontWeight: FontWeight.w600,
-                  fontSize: 14,
-                ),
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            return Dialog(
+              backgroundColor: Colors.white,
+              insetPadding: const EdgeInsets.symmetric(
+                horizontal: 16,
+                vertical: 24,
               ),
-
-              const SizedBox(height: 14),
-
-              const Text(
-                "Enter the student's final grade.",
-                style: TextStyle(
-                  fontSize: 13,
-                  color: Colors.grey,
-                ),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(22),
               ),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 440),
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(22),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      // ICON + TITLE
+                      Row(
+                        children: [
+                          Container(
+                            height: 48,
+                            width: 48,
+                            decoration: BoxDecoration(
+                              color: primaryColor.withOpacity(0.10),
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            child: const Icon(
+                              Icons.workspace_premium_outlined,
+                              color: primaryColor,
+                              size: 26,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          const Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Finalize Course',
+                                  style: TextStyle(
+                                    fontSize: 19,
+                                    fontWeight: FontWeight.w800,
+                                    color: textColor,
+                                  ),
+                                ),
+                                SizedBox(height: 2),
+                                Text(
+                                  'Select the final grade',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: mutedColor,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
 
-              const SizedBox(height: 10),
+                      const SizedBox(height: 18),
 
-              TextField(
-                controller: gradeController,
-                textCapitalization:
-                    TextCapitalization.characters,
-                decoration: InputDecoration(
-                  hintText: "Example: A, B, A+",
-                  prefixIcon: const Icon(
-                    Icons.grade_outlined,
-                  ),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  focusedBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(10),
-                    borderSide: BorderSide(
-                      color: primaryColor,
-                      width: 1.5,
-                    ),
-                  ),
-                ),
-              ),
-
-              const SizedBox(height: 14),
-
-              Container(
-                padding: const EdgeInsets.all(11),
-                decoration: BoxDecoration(
-                  color: Colors.orange.shade50,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: const Row(
-                  crossAxisAlignment:
-                      CrossAxisAlignment.start,
-                  children: [
-                    Icon(
-                      Icons.info_outline,
-                      color: Colors.orange,
-                      size: 19,
-                    ),
-                    SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        "The course can only be finalized after all required classes have been completed.",
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: Colors.black87,
-                          height: 1.4,
+                      // STUDENT + COURSE
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(13),
+                        decoration: BoxDecoration(
+                          color: backgroundColor,
+                          borderRadius: BorderRadius.circular(13),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              studentName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w700,
+                                color: textColor,
+                              ),
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              courseName,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: mutedColor,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
 
-          actions: [
-            TextButton(
-              onPressed: () {
-                Navigator.pop(dialogContext);
-              },
-              child: const Text(
-                "Cancel",
-                style: TextStyle(
-                  color: Colors.grey,
-                ),
-              ),
-            ),
+                      const SizedBox(height: 20),
 
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: primaryColor,
-                elevation: 0,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(9),
+                      const Text(
+                        'FINAL GRADE',
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 1,
+                          color: mutedColor,
+                        ),
+                      ),
+
+                      const SizedBox(height: 10),
+
+                      // GRADE BUTTONS
+                      Row(
+                        children: List.generate(gradeOptions.length, (index) {
+                          final value = gradeOptions[index];
+                          final bool isSelected = selectedGrade == value;
+
+                          return Expanded(
+                            child: Padding(
+                              padding: EdgeInsets.only(
+                                right: index == gradeOptions.length - 1
+                                    ? 0
+                                    : 8,
+                              ),
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(12),
+                                onTap: () {
+                                  setDialogState(() {
+                                    selectedGrade = value;
+                                  });
+                                },
+                                child: AnimatedContainer(
+                                  duration:
+                                      const Duration(milliseconds: 150),
+                                  height: 50,
+                                  alignment: Alignment.center,
+                                  decoration: BoxDecoration(
+                                    color: isSelected
+                                        ? primaryColor
+                                        : Colors.white,
+                                    borderRadius:
+                                        BorderRadius.circular(12),
+                                    border: Border.all(
+                                      color: isSelected
+                                          ? primaryColor
+                                          : const Color(0xFFDDE5E8),
+                                      width: 1.4,
+                                    ),
+                                  ),
+                                  child: Text(
+                                    value,
+                                    style: TextStyle(
+                                      fontSize: 18,
+                                      fontWeight: FontWeight.w800,
+                                      color: isSelected
+                                          ? Colors.white
+                                          : textColor,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          );
+                        }),
+                      ),
+
+                      const SizedBox(height: 16),
+
+                      // INFO
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFFF7E9),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: const Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Icon(
+                              Icons.info_outline,
+                              color: Color(0xFFD28A26),
+                              size: 18,
+                            ),
+                            SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                'The course can only be finalized after all required classes have been completed.',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  color: Color(0xFF6B5B3A),
+                                  height: 1.4,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+
+                      const SizedBox(height: 22),
+
+                      // BUTTONS
+                      Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton(
+                              onPressed: () {
+                                Navigator.pop(dialogContext);
+                              },
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: mutedColor,
+                                minimumSize: const Size(0, 48),
+                                side: const BorderSide(
+                                  color: Color(0xFFDDE5E8),
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                              ),
+                              child: const Text('Cancel'),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            flex: 2,
+                            child: ElevatedButton(
+                              onPressed: selectedGrade == null
+                                  ? null
+                                  : () {
+                                      Navigator.pop(
+                                        dialogContext,
+                                        selectedGrade,
+                                      );
+                                    },
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: primaryColor,
+                                foregroundColor: Colors.white,
+                                disabledBackgroundColor:
+                                    const Color(0xFFC9D4D6),
+                                elevation: 0,
+                                minimumSize: const Size(0, 48),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                              ),
+                              child: const FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(
+                                  'Finalize Course',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
               ),
-              onPressed: () {
-                Navigator.pop(
-                  dialogContext,
-                  gradeController.text.trim(),
-                );
-              },
-              child: const Text(
-                "Finalize Course",
-                style: TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-            ),
-          ],
+            );
+          },
         );
       },
     );
 
-    gradeController.dispose();
+    if (grade == null || !mounted) return;
 
-    if (grade == null) return;
+    // Let the dialog finish closing before the screen updates.
+    await Future.delayed(const Duration(milliseconds: 250));
 
-    await markCourseDone(
-      studentId,
-      courseId,
-      grade,
-    );
+    if (!mounted) return;
+
+    await markCourseDone(studentId, courseId, grade);
   }
 
   // =========================================================
   // MARK COURSE DONE API
-  //
-  // POST:
-  // /api/Tutor/mark-course-done
-  //
-  // BODY:
-  // {
-  //   "studentId": 1,
-  //   "courseId": 1,
-  //   "grade": "A"
-  // }
+  // POST /api/Tutor/mark-course-done
+  // BODY: { "studentId": 1, "courseId": 1, "grade": "A" }
   // =========================================================
 
   Future<void> markCourseDone(
@@ -444,35 +520,39 @@ class _TutorCourseMarkAsDoneState
       return;
     }
 
+    final String cleanGrade = grade.trim().toUpperCase();
+
+    if (!gradeOptions.contains(cleanGrade)) {
+      _showMessage(
+        "Please select a valid grade (A, B, C, D or F).",
+        isError: true,
+      );
+      return;
+    }
+
     if (!mounted) return;
 
     setState(() {
       isSubmitting = true;
+      submittingKey = "$studentId-$courseId";
     });
 
     try {
       final requestBody = {
         "studentId": studentId,
         "courseId": courseId,
-        "grade": grade.trim().toUpperCase(),
+        "grade": cleanGrade,
       };
 
-      debugPrint(
-        "MARK COURSE DONE REQUEST: $requestBody",
-      );
+      debugPrint("MARK COURSE DONE REQUEST: $requestBody");
 
       final response = await ApiClient.post(
         "/api/Tutor/mark-course-done",
         requestBody,
       );
 
-      debugPrint(
-        "MARK COURSE DONE STATUS: ${response.statusCode}",
-      );
-
-      debugPrint(
-        "MARK COURSE DONE RESPONSE: ${response.body}",
-      );
+      debugPrint("MARK COURSE DONE STATUS: ${response.statusCode}");
+      debugPrint("MARK COURSE DONE RESPONSE: ${response.body}");
 
       if (!mounted) return;
 
@@ -480,90 +560,70 @@ class _TutorCourseMarkAsDoneState
         utf8.decode(response.bodyBytes),
       );
 
-      // =====================================================
-      // SUCCESS RESPONSE
-      // =====================================================
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        final Map result = decoded is Map ? decoded : {};
 
-      if (response.statusCode == 200) {
-        final message = _getErrorMessage(
+        final String message = _getErrorMessage(
           decoded,
           "Course finalized successfully.",
         );
 
-        // Get fee calculation from backend.
-        final Map result = decoded is Map
-            ? decoded
-            : {};
-
         final double totalHours = _getDouble(
-          result['totalHours'] ??
-              result['total_hours'],
+          result['totalHours'] ?? result['total_hours'],
         );
 
         final double hourlyRate = _getDouble(
-          result['hourlyRate'] ??
-              result['hourly_rate'],
+          result['hourlyRate'] ?? result['hourly_rate'],
         );
 
         final double totalFee = _getDouble(
-          result['totalFee'] ??
-              result['total_fee'],
+          result['totalFee'] ?? result['total_fee'],
         );
 
         final int completedClasses = _getInt(
-          result['completed_classes'] ??
-              result['completedClasses'],
+          result['completed_classes'] ?? result['completedClasses'],
         );
 
         final int totalClasses = _getInt(
-          result['total_classes'] ??
-              result['totalClasses'],
+          result['total_classes'] ?? result['totalClasses'],
         );
 
-        // Refresh course list after successful completion.
+        final String savedGrade = _getString(
+          result['grade'],
+          cleanGrade,
+        );
+
+        // Refresh the list so the saved grade shows on the card.
         await fetchCoursesForMarkDone();
 
         if (!mounted) return;
 
-        // Display successful completion details.
         await _showCompletionResult(
           message: message,
+          grade: savedGrade,
           completedClasses: completedClasses,
           totalClasses: totalClasses,
           totalHours: totalHours,
           hourlyRate: hourlyRate,
           totalFee: totalFee,
         );
-      }
-
-      // =====================================================
-      // BACKEND VALIDATION ERRORS
-      // =====================================================
-
-      else {
-        final message = _getErrorMessage(
+      } else {
+        final String message = _getErrorMessage(
           decoded,
           "Failed to finalize course (${response.statusCode}).",
         );
 
-        _showBackendValidationError(
-          message,
-          decoded,
-        );
+        _showBackendValidationError(message, decoded);
       }
     } catch (e) {
       debugPrint("MARK COURSE DONE ERROR: $e");
 
-      if (!mounted) return;
-
-      _showMessage(
-        "Error finalizing course: $e",
-        isError: true,
-      );
+      _showMessage("Error finalizing course: $e", isError: true);
     } finally {
       if (mounted) {
         setState(() {
           isSubmitting = false;
+          submittingKey = null;
         });
       }
     }
@@ -573,44 +633,22 @@ class _TutorCourseMarkAsDoneState
   // BACKEND VALIDATION ERROR DETAILS
   // =========================================================
 
-  void _showBackendValidationError(
-    String message,
-    dynamic decoded,
-  ) {
+  void _showBackendValidationError(String message, dynamic decoded) {
     String details = message;
 
     if (decoded is Map) {
-      final int completed = _getInt(
-        decoded['completed_classes'],
-      );
-
-      final int required = _getInt(
-        decoded['required_classes'],
-      );
-
-      final int remaining = _getInt(
-        decoded['remaining_classes'],
-      );
-
-      final String planStatus = _getString(
-        decoded['plan_status'],
-      );
+      final int completed = _getInt(decoded['completed_classes']);
+      final int required = _getInt(decoded['required_classes']);
+      final int remaining = _getInt(decoded['remaining_classes']);
 
       if (decoded.containsKey('remaining_classes')) {
-        details +=
-            "\n\nCompleted Classes: $completed"
+        details += "\n\nCompleted Classes: $completed"
             "\nRequired Classes: $required"
             "\nRemaining Classes: $remaining";
-      } else if (decoded.containsKey('plan_status')) {
-        details += "\n\nPlan Status: $planStatus";
       }
     }
 
-    _showMessage(
-      details,
-      isError: true,
-      duration: 6,
-    );
+    _showMessage(details, isError: true, duration: 6);
   }
 
   // =========================================================
@@ -619,6 +657,7 @@ class _TutorCourseMarkAsDoneState
 
   Future<void> _showCompletionResult({
     required String message,
+    required String grade,
     required int completedClasses,
     required int totalClasses,
     required double totalHours,
@@ -630,131 +669,135 @@ class _TutorCourseMarkAsDoneState
     await showDialog(
       context: context,
       builder: (dialogContext) {
-        return AlertDialog(
+        return Dialog(
+          backgroundColor: Colors.white,
+          insetPadding: const EdgeInsets.symmetric(
+            horizontal: 16,
+            vertical: 24,
+          ),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(20),
+            borderRadius: BorderRadius.circular(22),
           ),
-
-          title: Row(
-            children: [
-              Icon(
-                Icons.check_circle,
-                color: primaryColor,
-                size: 27,
-              ),
-              const SizedBox(width: 9),
-              const Expanded(
-                child: Text(
-                  "Course Finalized",
-                  style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ),
-            ],
-          ),
-
-          content: SingleChildScrollView(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  message,
-                  style: const TextStyle(
-                    fontSize: 13,
-                    height: 1.5,
-                  ),
-                ),
-
-                const SizedBox(height: 18),
-
-                _resultRow(
-                  "Completed Classes",
-                  totalClasses > 0
-                      ? "$completedClasses / $totalClasses"
-                      : "$completedClasses",
-                ),
-
-                const Divider(height: 20),
-
-                _resultRow(
-                  "Total Teaching Hours",
-                  "${totalHours.toStringAsFixed(2)} hours",
-                ),
-
-                const Divider(height: 20),
-
-                _resultRow(
-                  "Hourly Rate",
-                  "Rs. ${hourlyRate.toStringAsFixed(2)}",
-                ),
-
-                const Divider(height: 20),
-
-                _resultRow(
-                  "Total Course Fee",
-                  "Rs. ${totalFee.toStringAsFixed(2)}",
-                  isHighlighted: true,
-                ),
-
-                const SizedBox(height: 14),
-
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: Colors.teal.shade50,
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: const Row(
-                    children: [
-                      Icon(
-                        Icons.verified_rounded,
-                        color: Color(0xFF00695C),
-                        size: 19,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 440),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(22),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Center(
+                    child: Container(
+                      height: 62,
+                      width: 62,
+                      decoration: BoxDecoration(
+                        color: primaryColor.withOpacity(0.10),
+                        shape: BoxShape.circle,
                       ),
-                      SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          "Your course has been successfully completed.",
-                          style: TextStyle(
-                            color: Color(0xFF00695C),
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                          ),
+                      child: const Icon(
+                        Icons.check_circle_rounded,
+                        color: primaryColor,
+                        size: 36,
+                      ),
+                    ),
+                  ),
+
+                  const SizedBox(height: 14),
+
+                  const Center(
+                    child: Text(
+                      'Course Finalized',
+                      style: TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w800,
+                        color: textColor,
+                      ),
+                    ),
+                  ),
+
+                  const SizedBox(height: 6),
+
+                  Center(
+                    child: Text(
+                      message,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        color: mutedColor,
+                        height: 1.4,
+                      ),
+                    ),
+                  ),
+
+                  const SizedBox(height: 18),
+
+                  Container(
+                    padding: const EdgeInsets.all(15),
+                    decoration: BoxDecoration(
+                      color: backgroundColor,
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Column(
+                      children: [
+                        _resultRow('Final Grade', grade),
+                        const Divider(height: 20),
+                        _resultRow(
+                          'Completed Classes',
+                          totalClasses > 0
+                              ? '$completedClasses / $totalClasses'
+                              : '$completedClasses',
+                        ),
+                        const Divider(height: 20),
+                        _resultRow(
+                          'Teaching Hours',
+                          '${totalHours.toStringAsFixed(2)} hrs',
+                        ),
+                        const Divider(height: 20),
+                        _resultRow(
+                          'Hourly Rate',
+                          'Rs. ${hourlyRate.toStringAsFixed(2)}',
+                        ),
+                        const Divider(height: 20),
+                        _resultRow(
+                          'Total Course Fee',
+                          'Rs. ${totalFee.toStringAsFixed(2)}',
+                          isHighlighted: true,
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  const SizedBox(height: 20),
+
+                  SizedBox(
+                    width: double.infinity,
+                    height: 48,
+                    child: ElevatedButton(
+                      onPressed: () {
+                        Navigator.pop(dialogContext);
+                      },
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: primaryColor,
+                        foregroundColor: Colors.white,
+                        elevation: 0,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
                         ),
                       ),
-                    ],
+                      child: const Text(
+                        'Done',
+                        style: TextStyle(fontWeight: FontWeight.w800),
+                      ),
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
-
-          actions: [
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: primaryColor,
-                foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10),
-                ),
-              ),
-              onPressed: () {
-                Navigator.pop(dialogContext);
-              },
-              child: const Text("Done"),
-            ),
-          ],
         );
       },
     );
   }
-
-  // =========================================================
-  // RESULT ROW
-  // =========================================================
 
   Widget _resultRow(
     String title,
@@ -766,24 +809,25 @@ class _TutorCourseMarkAsDoneState
         Expanded(
           child: Text(
             title,
-            style: TextStyle(
+            style: const TextStyle(
               fontSize: 12,
-              color: Colors.grey.shade600,
+              color: mutedColor,
               fontWeight: FontWeight.w500,
             ),
           ),
         ),
         const SizedBox(width: 8),
         Flexible(
-          child: Text(
-            value,
-            textAlign: TextAlign.end,
-            style: TextStyle(
-              fontSize: 13,
-              color: isHighlighted
-                  ? primaryColor
-                  : Colors.black87,
-              fontWeight: FontWeight.bold,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerRight,
+            child: Text(
+              value,
+              style: TextStyle(
+                fontSize: isHighlighted ? 15 : 13,
+                color: isHighlighted ? primaryColor : textColor,
+                fontWeight: FontWeight.w800,
+              ),
             ),
           ),
         ),
@@ -792,7 +836,7 @@ class _TutorCourseMarkAsDoneState
   }
 
   // =========================================================
-  // SHOW MESSAGE
+  // SNACKBAR
   // =========================================================
 
   void _showMessage(
@@ -808,21 +852,25 @@ class _TutorCourseMarkAsDoneState
         SnackBar(
           content: Text(message),
           backgroundColor:
-              isError ? Colors.red.shade700 : Colors.green,
+              isError ? const Color(0xFFD94B4B) : primaryColor,
           behavior: SnackBarBehavior.floating,
           duration: Duration(seconds: duration),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+          margin: const EdgeInsets.all(14),
         ),
       );
   }
 
   // =========================================================
-  // GET STUDENT INITIALS
+  // SMALL HELPERS
   // =========================================================
 
   String _getInitials(String name) {
-    if (name.trim().isEmpty) return "S";
-
     final parts = name.trim().split(RegExp(r'\s+'));
+
+    if (parts.isEmpty || parts.first.isEmpty) return "S";
 
     if (parts.length >= 2) {
       return "${parts[0][0]}${parts[1][0]}".toUpperCase();
@@ -831,20 +879,12 @@ class _TutorCourseMarkAsDoneState
     return parts[0][0].toUpperCase();
   }
 
-  // =========================================================
-  // FORMAT DATE
-  // =========================================================
-
   String _formatDate(String value) {
-    if (value.isEmpty || value == "null") {
-      return "";
-    }
+    if (value.isEmpty) return "";
 
     try {
       final date = DateTime.parse(
-        value.length >= 10
-            ? value.substring(0, 10)
-            : value,
+        value.length >= 10 ? value.substring(0, 10) : value,
       );
 
       return "${date.day.toString().padLeft(2, '0')}/"
@@ -855,8 +895,96 @@ class _TutorCourseMarkAsDoneState
     }
   }
 
+  int get _completedCount => coursesList
+      .where((e) =>
+          e is Map &&
+          _getBool(
+            e['is_completed'] ?? e['isCompleted'] ?? e['IsCompleted'],
+          ))
+      .length;
+
   // =========================================================
-  // BUILD COURSE CARD
+  // SUMMARY HEADER
+  // =========================================================
+
+  Widget _buildSummary() {
+    final int total = coursesList.length;
+    final int completed = _completedCount;
+    final int active = total - completed;
+
+    Widget item(String label, int value, IconData icon) {
+      return Expanded(
+        child: Row(
+          children: [
+            Container(
+              height: 38,
+              width: 38,
+              decoration: BoxDecoration(
+                color: Colors.white.withOpacity(0.16),
+                borderRadius: BorderRadius.circular(11),
+              ),
+              child: Icon(icon, color: Colors.white, size: 20),
+            ),
+            const SizedBox(width: 9),
+            Flexible(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '$value',
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: Colors.white.withOpacity(0.8),
+                      fontSize: 10.5,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          colors: [Color(0xFF173D45), Color(0xFF1E8E7E)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(20),
+        boxShadow: [
+          BoxShadow(
+            color: primaryColor.withOpacity(0.20),
+            blurRadius: 14,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          item('Total', total, Icons.menu_book_rounded),
+          item('Active', active, Icons.hourglass_top_rounded),
+          item('Completed', completed, Icons.verified_rounded),
+        ],
+      ),
+    );
+  }
+
+  // =========================================================
+  // COURSE CARD
   // =========================================================
 
   Widget _buildCourseCard(dynamic data) {
@@ -864,83 +992,76 @@ class _TutorCourseMarkAsDoneState
       return const SizedBox.shrink();
     }
 
-    final item = data;
+    final Map item = data;
 
     final int studentId = _getStudentId(item);
     final int courseId = _getCourseId(item);
 
     final String studentName = _getString(
-      item['student_name'] ??
-          item['studentName'] ??
-          item['StudentName'],
+      item['student_name'] ?? item['studentName'] ?? item['StudentName'],
       "Student Name",
     );
 
     final String courseName = _getString(
-      item['course_name'] ??
-          item['courseName'] ??
-          item['CourseName'],
+      item['course_name'] ?? item['courseName'] ?? item['CourseName'],
       "Course Name",
     );
 
     final bool isCompleted = _getBool(
-      item['is_completed'] ??
-          item['isCompleted'] ??
-          item['IsCompleted'],
+      item['is_completed'] ?? item['isCompleted'] ?? item['IsCompleted'],
     );
 
-    final String grade = _getString(
-      item['grade'] ??
-          item['Grade'],
+    final String grade = _getString(item['grade'] ?? item['Grade']);
+
+    final String formattedDate = _formatDate(
+      _getString(
+        item['completed_date'] ??
+            item['completedDate'] ??
+            item['CompletedDate'],
+      ),
     );
 
-    final String completedDate = _getString(
-      item['completed_date'] ??
-          item['completedDate'] ??
-          item['CompletedDate'],
-    );
-
-    final String formattedDate =
-        _formatDate(completedDate);
+    final bool thisSubmitting =
+        isSubmitting && submittingKey == "$studentId-$courseId";
 
     return Container(
-      margin: const EdgeInsets.only(bottom: 16),
+      margin: const EdgeInsets.only(bottom: 14),
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: Colors.grey.shade200,
-        ),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xFFE9EEF0)),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.035),
-            blurRadius: 9,
-            offset: const Offset(0, 3),
+            color: Colors.black.withOpacity(0.03),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
           ),
         ],
       ),
-
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // STUDENT INFORMATION
-
+          // STUDENT + STATUS
           Row(
             children: [
               Container(
-                height: 46,
-                width: 46,
+                height: 48,
+                width: 48,
                 decoration: BoxDecoration(
-                  color: Colors.indigo.shade50,
-                  borderRadius: BorderRadius.circular(25),
+                  gradient: const LinearGradient(
+                    colors: [Color(0xFF1E8E7E), Color(0xFF4F46E5)],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  ),
+                  borderRadius: BorderRadius.circular(15),
                 ),
                 child: Center(
                   child: Text(
                     _getInitials(studentName),
-                    style: TextStyle(
-                      color: Colors.indigo.shade700,
-                      fontWeight: FontWeight.bold,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w800,
                       fontSize: 15,
                     ),
                   ),
@@ -951,28 +1072,25 @@ class _TutorCourseMarkAsDoneState
 
               Expanded(
                 child: Column(
-                  crossAxisAlignment:
-                      CrossAxisAlignment.start,
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
                       studentName,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.black87,
+                        fontSize: 15.5,
+                        fontWeight: FontWeight.w800,
+                        color: textColor,
                       ),
                     ),
-
                     const SizedBox(height: 4),
-
                     Row(
                       children: [
-                        Icon(
+                        const Icon(
                           Icons.menu_book_outlined,
                           size: 14,
-                          color: Colors.grey.shade600,
+                          color: mutedColor,
                         ),
                         const SizedBox(width: 5),
                         Expanded(
@@ -980,9 +1098,9 @@ class _TutorCourseMarkAsDoneState
                             courseName,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
+                            style: const TextStyle(
                               fontSize: 12,
-                              color: Colors.grey.shade600,
+                              color: mutedColor,
                             ),
                           ),
                         ),
@@ -998,30 +1116,26 @@ class _TutorCourseMarkAsDoneState
             ],
           ),
 
-          // COMPLETED COURSE DETAILS
-
+          // GRADE + DATE (completed courses)
           if (isCompleted &&
-              (grade.isNotEmpty ||
-                  formattedDate.isNotEmpty)) ...[
+              (grade.isNotEmpty || formattedDate.isNotEmpty)) ...[
             const SizedBox(height: 13),
-
             Wrap(
               spacing: 8,
               runSpacing: 8,
               children: [
                 if (grade.isNotEmpty)
                   _buildInfoChip(
-                    icon: Icons.star,
+                    icon: Icons.workspace_premium_outlined,
                     text: "Grade: $grade",
-                    background: Colors.amber.shade50,
-                    foreground: Colors.amber.shade800,
+                    background: const Color(0xFFFFF6E0),
+                    foreground: const Color(0xFFB7791F),
                   ),
-
                 if (formattedDate.isNotEmpty)
                   _buildInfoChip(
-                    icon: Icons.check_box_outlined,
+                    icon: Icons.event_available_outlined,
                     text: "Done: $formattedDate",
-                    background: Colors.teal.shade50,
+                    background: const Color(0xFFE6F4F1),
                     foreground: const Color(0xFF00695C),
                   ),
               ],
@@ -1029,136 +1143,116 @@ class _TutorCourseMarkAsDoneState
           ],
 
           const Padding(
-            padding: EdgeInsets.symmetric(vertical: 13),
-            child: Divider(height: 1),
+            padding: EdgeInsets.symmetric(vertical: 14),
+            child: Divider(height: 1, color: Color(0xFFEDF1F2)),
           ),
 
-          // ACTION BUTTON
-
-          SizedBox(
-            width: double.infinity,
-            child: isCompleted
-                ? Container(
-                    padding: const EdgeInsets.symmetric(
-                      vertical: 13,
+          // ACTION
+          if (isCompleted)
+            Container(
+              width: double.infinity,
+              height: 46,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: const Color(0xFFE6F4F1),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: const FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.check_circle_outline,
+                      color: Color(0xFF00695C),
+                      size: 18,
                     ),
-                    decoration: BoxDecoration(
-                      color: Colors.teal.shade50,
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(
-                        color: Colors.teal.shade200,
+                    SizedBox(width: 7),
+                    Text(
+                      "Course Completed",
+                      style: TextStyle(
+                        color: Color(0xFF00695C),
+                        fontWeight: FontWeight.w800,
+                        fontSize: 13,
                       ),
                     ),
-                    child: const Row(
-                      mainAxisAlignment:
-                          MainAxisAlignment.center,
-                      children: [
-                        Icon(
-                          Icons.check_circle_outline,
-                          color: Color(0xFF00695C),
-                          size: 17,
+                  ],
+                ),
+              ),
+            )
+          else
+            SizedBox(
+              width: double.infinity,
+              height: 46,
+              child: ElevatedButton(
+                onPressed: isSubmitting || studentId <= 0 || courseId <= 0
+                    ? null
+                    : () => _showMarkDoneDialog(
+                          studentId,
+                          courseId,
+                          studentName,
+                          courseName,
                         ),
-                        SizedBox(width: 7),
-                        Flexible(
-                          child: Text(
-                            "Course Completed Successfully",
-                            style: TextStyle(
-                              color: Color(0xFF00695C),
-                              fontWeight: FontWeight.bold,
-                              fontSize: 13,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  )
-                : ElevatedButton(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: primaryColor,
-                      disabledBackgroundColor:
-                          Colors.grey.shade400,
-                      elevation: 0,
-                      padding: const EdgeInsets.symmetric(
-                        vertical: 13,
-                      ),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                    ),
-
-                    onPressed: isSubmitting ||
-                            studentId <= 0 ||
-                            courseId <= 0
-                        ? null
-                        : () => _showMarkDoneDialog(
-                              studentId,
-                              courseId,
-                              courseName,
-                            ),
-
-                    child: isSubmitting
-                        ? const SizedBox(
-                            height: 19,
-                            width: 19,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: Colors.white,
-                            ),
-                          )
-                        : const Row(
-                            mainAxisAlignment:
-                                MainAxisAlignment.center,
-                            children: [
-                              Icon(
-                                Icons.check,
-                                color: Colors.white,
-                                size: 17,
-                              ),
-                              SizedBox(width: 7),
-                              Text(
-                                "Complete Course",
-                                style: TextStyle(
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 13,
-                                ),
-                              ),
-                            ],
-                          ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: primaryColor,
+                  foregroundColor: Colors.white,
+                  disabledBackgroundColor: const Color(0xFFC9D4D6),
+                  elevation: 0,
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
                   ),
-          ),
+                ),
+                child: thisSubmitting
+                    ? const SizedBox(
+                        height: 20,
+                        width: 20,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
+                    : const FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.task_alt_rounded, size: 18),
+                            SizedBox(width: 7),
+                            Text(
+                              "Complete Course",
+                              style: TextStyle(
+                                fontWeight: FontWeight.w800,
+                                fontSize: 13,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+              ),
+            ),
         ],
       ),
     );
   }
 
-  // =========================================================
-  // STATUS BADGE
-  // =========================================================
-
   Widget _buildStatusBadge(bool isCompleted) {
-    final Color color = isCompleted
-        ? const Color(0xFF00695C)
-        : Colors.orange;
+    final Color color =
+        isCompleted ? const Color(0xFF00695C) : const Color(0xFFD28A26);
 
     return Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: 10,
-        vertical: 6,
-      ),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
         color: isCompleted
-            ? Colors.teal.shade50
-            : Colors.orange.shade50,
+            ? const Color(0xFFE6F4F1)
+            : const Color(0xFFFFF6E5),
         borderRadius: BorderRadius.circular(20),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           Icon(
-            isCompleted
-                ? Icons.check_circle
-                : Icons.hourglass_empty,
+            isCompleted ? Icons.check_circle : Icons.hourglass_top_rounded,
             size: 12,
             color: color,
           ),
@@ -1168,17 +1262,13 @@ class _TutorCourseMarkAsDoneState
             style: TextStyle(
               color: color,
               fontSize: 11,
-              fontWeight: FontWeight.bold,
+              fontWeight: FontWeight.w800,
             ),
           ),
         ],
       ),
     );
   }
-
-  // =========================================================
-  // INFORMATION CHIP
-  // =========================================================
 
   Widget _buildInfoChip({
     required IconData icon,
@@ -1187,28 +1277,21 @@ class _TutorCourseMarkAsDoneState
     required Color foreground,
   }) {
     return Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: 10,
-        vertical: 6,
-      ),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
         color: background,
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(9),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(
-            icon,
-            size: 14,
-            color: foreground,
-          ),
+          Icon(icon, size: 14, color: foreground),
           const SizedBox(width: 5),
           Text(
             text,
             style: TextStyle(
               fontSize: 12,
-              fontWeight: FontWeight.bold,
+              fontWeight: FontWeight.w800,
               color: foreground,
             ),
           ),
@@ -1224,39 +1307,48 @@ class _TutorCourseMarkAsDoneState
   Widget _buildEmptyState() {
     return Center(
       child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: 25,
-          vertical: 35,
-        ),
+        padding: const EdgeInsets.symmetric(horizontal: 25, vertical: 35),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
-              Icons.menu_book_outlined,
-              size: 60,
-              color: Colors.grey.shade400,
-            ),
-
-            const SizedBox(height: 14),
-
-            Text(
-              "No courses found",
-              style: TextStyle(
-                fontSize: 16,
-                color: Colors.grey.shade700,
-                fontWeight: FontWeight.w600,
+            Container(
+              height: 90,
+              width: 90,
+              decoration: BoxDecoration(
+                color: primaryColor.withOpacity(0.08),
+                borderRadius: BorderRadius.circular(26),
+              ),
+              child: const Icon(
+                Icons.menu_book_outlined,
+                size: 44,
+                color: primaryColor,
               ),
             ),
-
-            const SizedBox(height: 13),
-
-            ElevatedButton.icon(
+            const SizedBox(height: 16),
+            const Text(
+              "No courses found",
+              style: TextStyle(
+                fontSize: 17,
+                color: textColor,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const SizedBox(height: 6),
+            const Text(
+              "Your students' courses will appear here.",
+              style: TextStyle(fontSize: 12, color: mutedColor),
+            ),
+            const SizedBox(height: 16),
+            OutlinedButton.icon(
               onPressed: fetchCoursesForMarkDone,
               icon: const Icon(Icons.refresh),
               label: const Text("Refresh"),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: primaryColor,
-                foregroundColor: Colors.white,
+              style: OutlinedButton.styleFrom(
+                foregroundColor: primaryColor,
+                side: const BorderSide(color: primaryColor),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
               ),
             ),
           ],
@@ -1273,135 +1365,1538 @@ class _TutorCourseMarkAsDoneState
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: backgroundColor,
-
       appBar: AppBar(
         backgroundColor: Colors.white,
         elevation: 0,
+        scrolledUnderElevation: 0,
+        surfaceTintColor: Colors.white,
         centerTitle: true,
-
         leading: IconButton(
           icon: const Icon(
-            Icons.arrow_back_ios_new,
-            color: Colors.black87,
-            size: 20,
+            Icons.arrow_back_ios_new_rounded,
+            color: textColor,
+            size: 19,
           ),
           onPressed: () {
             Navigator.pop(context);
           },
         ),
-
         title: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Container(
+            Image.asset(
+              'assets/images/logo.png',
               height: 28,
-              width: 28,
-              decoration: BoxDecoration(
-                color: Colors.teal.shade50,
-                borderRadius: BorderRadius.circular(6),
-              ),
-              child: const Icon(
-                Icons.school,
-                color: Color(0xFF00695C),
-                size: 18,
+              errorBuilder: (_, __, ___) => const Icon(
+                Icons.school_rounded,
+                color: primaryColor,
+                size: 26,
               ),
             ),
-
             const SizedBox(width: 8),
-
             const Text(
               "House of Tutor",
               style: TextStyle(
-                color: Colors.black87,
+                color: primaryColor,
                 fontSize: 16,
-                fontWeight: FontWeight.bold,
+                fontWeight: FontWeight.w800,
               ),
             ),
           ],
         ),
+        actions: [
+          IconButton(
+            tooltip: 'Refresh',
+            onPressed: isLoading ? null : fetchCoursesForMarkDone,
+            icon: const Icon(Icons.refresh_rounded, color: primaryColor),
+          ),
+        ],
       ),
-
       body: SafeArea(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // HEADER
-
-            const Padding(
-              padding: EdgeInsets.fromLTRB(16, 16, 16, 4),
-              child: Text(
-                "Mark Course Status",
-                style: TextStyle(
-                  fontSize: 22,
-                  fontWeight: FontWeight.bold,
-                  color: Colors.black87,
-                ),
-              ),
-            ),
-
-            Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: 16,
-              ),
-              child: Text(
-                "Finalize your courses after completing all required classes.",
-                style: TextStyle(
-                  fontSize: 13,
-                  color: Colors.grey.shade600,
-                ),
-              ),
-            ),
-
-            const SizedBox(height: 16),
-
-            // COURSE LIST
-
-            Expanded(
-              child: isLoading
-                  ? Center(
-                      child: CircularProgressIndicator(
-                        color: primaryColor,
-                      ),
-                    )
-                  : coursesList.isEmpty
-                      ? RefreshIndicator(
-                          color: primaryColor,
-                          onRefresh: fetchCoursesForMarkDone,
-                          child: ListView(
-                            physics:
-                                const AlwaysScrollableScrollPhysics(),
-                            children: [
-                              SizedBox(
-                                height:
-                                    MediaQuery.of(context).size.height *
-                                        0.40,
-                                child: _buildEmptyState(),
-                              ),
-                            ],
+        child: isLoading
+            ? const Center(
+                child: CircularProgressIndicator(color: primaryColor),
+              )
+            : RefreshIndicator(
+                color: primaryColor,
+                onRefresh: fetchCoursesForMarkDone,
+                child: coursesList.isEmpty
+                    ? ListView(
+                        physics: const AlwaysScrollableScrollPhysics(),
+                        children: [
+                          SizedBox(
+                            height:
+                                MediaQuery.of(context).size.height * 0.6,
+                            child: _buildEmptyState(),
                           ),
-                        )
-                      : RefreshIndicator(
-                          color: primaryColor,
-                          onRefresh: fetchCoursesForMarkDone,
-                          child: ListView.builder(
-                            physics:
-                                const AlwaysScrollableScrollPhysics(),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 16,
-                              vertical: 4,
+                        ],
+                      )
+                    : ListView(
+                        physics: const AlwaysScrollableScrollPhysics(),
+                        padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+                        children: [
+                          const Text(
+                            "Mark Course Status",
+                            style: TextStyle(
+                              fontSize: 22,
+                              fontWeight: FontWeight.w800,
+                              color: textColor,
                             ),
-                            itemCount: coursesList.length,
-                            itemBuilder: (context, index) {
-                              return _buildCourseCard(
-                                coursesList[index],
-                              );
-                            },
                           ),
-                        ),
-            ),
-          ],
-        ),
+                          const SizedBox(height: 4),
+                          const Text(
+                            "Finalize a course after all required classes are completed.",
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color: mutedColor,
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+                          _buildSummary(),
+                          const SizedBox(height: 20),
+                          ...coursesList.map(_buildCourseCard),
+                        ],
+                      ),
+              ),
       ),
     );
   }
 }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+// import 'dart:convert';
+
+// import 'package:flutter/material.dart';
+// import 'package:house_of_tutor/services/api_client.dart';
+
+// class TutorCourseMarkAsDone extends StatefulWidget {
+//   const TutorCourseMarkAsDone({super.key});
+
+//   @override
+//   State<TutorCourseMarkAsDone> createState() =>
+//       _TutorCourseMarkAsDoneState();
+// }
+
+// class _TutorCourseMarkAsDoneState
+//     extends State<TutorCourseMarkAsDone> {
+
+//   // =========================================================
+//   // COLORS
+//   // =========================================================
+
+//   final Color primaryColor = const Color(0xFF009688);
+//   final Color backgroundColor = const Color(0xFFF5F7FA);
+
+//   // =========================================================
+//   // STATE VARIABLES
+//   // =========================================================
+
+//   bool isLoading = false;
+//   bool isSubmitting = false;
+
+//   List<dynamic> coursesList = [];
+
+//   @override
+//   void initState() {
+//     super.initState();
+//     fetchCoursesForMarkDone();
+//   }
+
+//   // =========================================================
+//   // SAFE JSON DECODING
+//   // =========================================================
+
+//   dynamic _decodeResponse(String body) {
+//     try {
+//       return jsonDecode(body);
+//     } catch (_) {
+//       return body;
+//     }
+//   }
+
+//   // =========================================================
+//   // GET API MESSAGE
+//   // =========================================================
+
+//   String _getErrorMessage(
+//     dynamic decoded,
+//     String fallback,
+//   ) {
+//     if (decoded is Map) {
+//       final message =
+//           decoded['message'] ??
+//           decoded['Message'] ??
+//           decoded['error'] ??
+//           decoded['title'];
+
+//       if (message != null &&
+//           message.toString().trim().isNotEmpty) {
+//         return message.toString();
+//       }
+
+//       // Handle ASP.NET validation response.
+//       final errors = decoded['errors'];
+
+//       if (errors is Map) {
+//         final messages = <String>[];
+
+//         for (final value in errors.values) {
+//           if (value is List) {
+//             messages.addAll(
+//               value.map((e) => e.toString()),
+//             );
+//           } else {
+//             messages.add(value.toString());
+//           }
+//         }
+
+//         if (messages.isNotEmpty) {
+//           return messages.join('\n');
+//         }
+//       }
+//     }
+
+//     if (decoded is String &&
+//         decoded.trim().isNotEmpty) {
+//       return decoded;
+//     }
+
+//     return fallback;
+//   }
+
+//   // =========================================================
+//   // GET INTEGER SAFELY
+//   // =========================================================
+
+//   int _getInt(dynamic value) {
+//     if (value is int) return value;
+//     if (value is num) return value.toInt();
+
+//     return int.tryParse(value?.toString() ?? '') ?? 0;
+//   }
+
+//   // =========================================================
+//   // GET DECIMAL SAFELY
+//   // =========================================================
+
+//   double _getDouble(dynamic value) {
+//     if (value is num) return value.toDouble();
+
+//     return double.tryParse(
+//           value?.toString() ?? '',
+//         ) ??
+//         0.0;
+//   }
+
+//   // =========================================================
+//   // GET STRING SAFELY
+//   // =========================================================
+
+//   String _getString(
+//     dynamic value, [
+//     String fallback = '',
+//   ]) {
+//     if (value == null) return fallback;
+
+//     return value.toString();
+//   }
+
+//   // =========================================================
+//   // GET BOOLEAN SAFELY
+//   // =========================================================
+
+//   bool _getBool(dynamic value) {
+//     if (value is bool) return value;
+//     if (value is num) return value != 0;
+
+//     return value?.toString().toLowerCase() == 'true';
+//   }
+
+//   // =========================================================
+//   // FETCH COURSES API
+//   //
+//   // GET:
+//   // /api/Tutor/my-courses-for-mark-as-done
+//   // =========================================================
+
+//   Future<void> fetchCoursesForMarkDone() async {
+//     if (!mounted) return;
+
+//     setState(() {
+//       isLoading = true;
+//     });
+
+//     try {
+//       final response = await ApiClient.get(
+//         "/api/Tutor/my-courses-for-mark-as-done",
+//       );
+
+//       debugPrint(
+//         "COURSES STATUS: ${response.statusCode}",
+//       );
+
+//       debugPrint(
+//         "COURSES RESPONSE: ${response.body}",
+//       );
+
+//       if (!mounted) return;
+
+//       if (response.statusCode == 200) {
+//         final decoded = _decodeResponse(
+//           utf8.decode(response.bodyBytes),
+//         );
+
+//         List<dynamic> result = [];
+
+//         if (decoded is List) {
+//           result = decoded;
+//         } else if (decoded is Map) {
+//           final data =
+//               decoded['data'] ??
+//               decoded['courses'];
+
+//           if (data is List) {
+//             result = data;
+//           }
+//         }
+
+//         setState(() {
+//           coursesList = result;
+//         });
+//       } else {
+//         final decoded = _decodeResponse(
+//           utf8.decode(response.bodyBytes),
+//         );
+
+//         _showMessage(
+//           _getErrorMessage(
+//             decoded,
+//             "Failed to load courses (${response.statusCode}).",
+//           ),
+//           isError: true,
+//         );
+//       }
+//     } catch (e) {
+//       debugPrint("FETCH COURSES ERROR: $e");
+
+//       if (!mounted) return;
+
+//       _showMessage(
+//         "Error loading courses: $e",
+//         isError: true,
+//       );
+//     } finally {
+//       if (mounted) {
+//         setState(() {
+//           isLoading = false;
+//         });
+//       }
+//     }
+//   }
+
+//   // =========================================================
+//   // GET STUDENT ID
+//   // =========================================================
+
+//   int _getStudentId(Map item) {
+//     return _getInt(
+//       item['student_id'] ??
+//           item['studentId'] ??
+//           item['StudentId'],
+//     );
+//   }
+
+//   // =========================================================
+//   // GET COURSE ID
+//   // =========================================================
+
+//   int _getCourseId(Map item) {
+//     return _getInt(
+//       item['course_id'] ??
+//           item['courseId'] ??
+//           item['CourseId'],
+//     );
+//   }
+
+//   // =========================================================
+//   // SHOW COURSE COMPLETION DIALOG
+//   // =========================================================
+
+//   Future<void> _showMarkDoneDialog(
+//     int studentId,
+//     int courseId,
+//     String courseName,
+//   ) async {
+//     if (isSubmitting) return;
+
+//     final TextEditingController gradeController =
+//         TextEditingController();
+
+//     final String? grade = await showDialog<String>(
+//       context: context,
+//       barrierDismissible: true,
+//       builder: (dialogContext) {
+//         return AlertDialog(
+//           shape: RoundedRectangleBorder(
+//             borderRadius: BorderRadius.circular(18),
+//           ),
+
+//           title: const Text(
+//             "Finalize Course",
+//             style: TextStyle(
+//               fontWeight: FontWeight.bold,
+//               fontSize: 19,
+//             ),
+//           ),
+
+//           content: Column(
+//             mainAxisSize: MainAxisSize.min,
+//             crossAxisAlignment: CrossAxisAlignment.start,
+//             children: [
+//               Text(
+//                 courseName,
+//                 style: const TextStyle(
+//                   fontWeight: FontWeight.w600,
+//                   fontSize: 14,
+//                 ),
+//               ),
+
+//               const SizedBox(height: 14),
+
+//               const Text(
+//                 "Enter the student's final grade.",
+//                 style: TextStyle(
+//                   fontSize: 13,
+//                   color: Colors.grey,
+//                 ),
+//               ),
+
+//               const SizedBox(height: 10),
+
+//               TextField(
+//                 controller: gradeController,
+//                 textCapitalization:
+//                     TextCapitalization.characters,
+//                 decoration: InputDecoration(
+//                   hintText: "Example: A, B, A+",
+//                   prefixIcon: const Icon(
+//                     Icons.grade_outlined,
+//                   ),
+//                   border: OutlineInputBorder(
+//                     borderRadius: BorderRadius.circular(10),
+//                   ),
+//                   focusedBorder: OutlineInputBorder(
+//                     borderRadius: BorderRadius.circular(10),
+//                     borderSide: BorderSide(
+//                       color: primaryColor,
+//                       width: 1.5,
+//                     ),
+//                   ),
+//                 ),
+//               ),
+
+//               const SizedBox(height: 14),
+
+//               Container(
+//                 padding: const EdgeInsets.all(11),
+//                 decoration: BoxDecoration(
+//                   color: Colors.orange.shade50,
+//                   borderRadius: BorderRadius.circular(10),
+//                 ),
+//                 child: const Row(
+//                   crossAxisAlignment:
+//                       CrossAxisAlignment.start,
+//                   children: [
+//                     Icon(
+//                       Icons.info_outline,
+//                       color: Colors.orange,
+//                       size: 19,
+//                     ),
+//                     SizedBox(width: 8),
+//                     Expanded(
+//                       child: Text(
+//                         "The course can only be finalized after all required classes have been completed.",
+//                         style: TextStyle(
+//                           fontSize: 12,
+//                           color: Colors.black87,
+//                           height: 1.4,
+//                         ),
+//                       ),
+//                     ),
+//                   ],
+//                 ),
+//               ),
+//             ],
+//           ),
+
+//           actions: [
+//             TextButton(
+//               onPressed: () {
+//                 Navigator.pop(dialogContext);
+//               },
+//               child: const Text(
+//                 "Cancel",
+//                 style: TextStyle(
+//                   color: Colors.grey,
+//                 ),
+//               ),
+//             ),
+
+//             ElevatedButton(
+//               style: ElevatedButton.styleFrom(
+//                 backgroundColor: primaryColor,
+//                 elevation: 0,
+//                 shape: RoundedRectangleBorder(
+//                   borderRadius: BorderRadius.circular(9),
+//                 ),
+//               ),
+//               onPressed: () {
+//                 Navigator.pop(
+//                   dialogContext,
+//                   gradeController.text.trim(),
+//                 );
+//               },
+//               child: const Text(
+//                 "Finalize Course",
+//                 style: TextStyle(
+//                   color: Colors.white,
+//                   fontWeight: FontWeight.bold,
+//                 ),
+//               ),
+//             ),
+//           ],
+//         );
+//       },
+//     );
+
+//     gradeController.dispose();
+
+//     if (grade == null) return;
+
+//     await markCourseDone(
+//       studentId,
+//       courseId,
+//       grade,
+//     );
+//   }
+
+//   // =========================================================
+//   // MARK COURSE DONE API
+//   //
+//   // POST:
+//   // /api/Tutor/mark-course-done
+//   //
+//   // BODY:
+//   // {
+//   //   "studentId": 1,
+//   //   "courseId": 1,
+//   //   "grade": "A"
+//   // }
+//   // =========================================================
+
+//   Future<void> markCourseDone(
+//     int studentId,
+//     int courseId,
+//     String grade,
+//   ) async {
+//     if (isSubmitting) return;
+
+//     if (studentId <= 0 || courseId <= 0) {
+//       _showMessage(
+//         "Invalid student or course information.",
+//         isError: true,
+//       );
+//       return;
+//     }
+
+//     if (!mounted) return;
+
+//     setState(() {
+//       isSubmitting = true;
+//     });
+
+//     try {
+//       final requestBody = {
+//         "studentId": studentId,
+//         "courseId": courseId,
+//         "grade": grade.trim().toUpperCase(),
+//       };
+
+//       debugPrint(
+//         "MARK COURSE DONE REQUEST: $requestBody",
+//       );
+
+//       final response = await ApiClient.post(
+//         "/api/Tutor/mark-course-done",
+//         requestBody,
+//       );
+
+//       debugPrint(
+//         "MARK COURSE DONE STATUS: ${response.statusCode}",
+//       );
+
+//       debugPrint(
+//         "MARK COURSE DONE RESPONSE: ${response.body}",
+//       );
+
+//       if (!mounted) return;
+
+//       final decoded = _decodeResponse(
+//         utf8.decode(response.bodyBytes),
+//       );
+
+//       // =====================================================
+//       // SUCCESS RESPONSE
+//       // =====================================================
+
+//       if (response.statusCode == 200) {
+//         final message = _getErrorMessage(
+//           decoded,
+//           "Course finalized successfully.",
+//         );
+
+//         // Get fee calculation from backend.
+//         final Map result = decoded is Map
+//             ? decoded
+//             : {};
+
+//         final double totalHours = _getDouble(
+//           result['totalHours'] ??
+//               result['total_hours'],
+//         );
+
+//         final double hourlyRate = _getDouble(
+//           result['hourlyRate'] ??
+//               result['hourly_rate'],
+//         );
+
+//         final double totalFee = _getDouble(
+//           result['totalFee'] ??
+//               result['total_fee'],
+//         );
+
+//         final int completedClasses = _getInt(
+//           result['completed_classes'] ??
+//               result['completedClasses'],
+//         );
+
+//         final int totalClasses = _getInt(
+//           result['total_classes'] ??
+//               result['totalClasses'],
+//         );
+
+//         // Refresh course list after successful completion.
+//         await fetchCoursesForMarkDone();
+
+//         if (!mounted) return;
+
+//         // Display successful completion details.
+//         await _showCompletionResult(
+//           message: message,
+//           completedClasses: completedClasses,
+//           totalClasses: totalClasses,
+//           totalHours: totalHours,
+//           hourlyRate: hourlyRate,
+//           totalFee: totalFee,
+//         );
+//       }
+
+//       // =====================================================
+//       // BACKEND VALIDATION ERRORS
+//       // =====================================================
+
+//       else {
+//         final message = _getErrorMessage(
+//           decoded,
+//           "Failed to finalize course (${response.statusCode}).",
+//         );
+
+//         _showBackendValidationError(
+//           message,
+//           decoded,
+//         );
+//       }
+//     } catch (e) {
+//       debugPrint("MARK COURSE DONE ERROR: $e");
+
+//       if (!mounted) return;
+
+//       _showMessage(
+//         "Error finalizing course: $e",
+//         isError: true,
+//       );
+//     } finally {
+//       if (mounted) {
+//         setState(() {
+//           isSubmitting = false;
+//         });
+//       }
+//     }
+//   }
+
+//   // =========================================================
+//   // BACKEND VALIDATION ERROR DETAILS
+//   // =========================================================
+
+//   void _showBackendValidationError(
+//     String message,
+//     dynamic decoded,
+//   ) {
+//     String details = message;
+
+//     if (decoded is Map) {
+//       final int completed = _getInt(
+//         decoded['completed_classes'],
+//       );
+
+//       final int required = _getInt(
+//         decoded['required_classes'],
+//       );
+
+//       final int remaining = _getInt(
+//         decoded['remaining_classes'],
+//       );
+
+//       final String planStatus = _getString(
+//         decoded['plan_status'],
+//       );
+
+//       if (decoded.containsKey('remaining_classes')) {
+//         details +=
+//             "\n\nCompleted Classes: $completed"
+//             "\nRequired Classes: $required"
+//             "\nRemaining Classes: $remaining";
+//       } else if (decoded.containsKey('plan_status')) {
+//         details += "\n\nPlan Status: $planStatus";
+//       }
+//     }
+
+//     _showMessage(
+//       details,
+//       isError: true,
+//       duration: 6,
+//     );
+//   }
+
+//   // =========================================================
+//   // SUCCESS RESULT DIALOG
+//   // =========================================================
+
+//   Future<void> _showCompletionResult({
+//     required String message,
+//     required int completedClasses,
+//     required int totalClasses,
+//     required double totalHours,
+//     required double hourlyRate,
+//     required double totalFee,
+//   }) async {
+//     if (!mounted) return;
+
+//     await showDialog(
+//       context: context,
+//       builder: (dialogContext) {
+//         return AlertDialog(
+//           shape: RoundedRectangleBorder(
+//             borderRadius: BorderRadius.circular(20),
+//           ),
+
+//           title: Row(
+//             children: [
+//               Icon(
+//                 Icons.check_circle,
+//                 color: primaryColor,
+//                 size: 27,
+//               ),
+//               const SizedBox(width: 9),
+//               const Expanded(
+//                 child: Text(
+//                   "Course Finalized",
+//                   style: TextStyle(
+//                     fontSize: 18,
+//                     fontWeight: FontWeight.bold,
+//                   ),
+//                 ),
+//               ),
+//             ],
+//           ),
+
+//           content: SingleChildScrollView(
+//             child: Column(
+//               crossAxisAlignment: CrossAxisAlignment.start,
+//               mainAxisSize: MainAxisSize.min,
+//               children: [
+//                 Text(
+//                   message,
+//                   style: const TextStyle(
+//                     fontSize: 13,
+//                     height: 1.5,
+//                   ),
+//                 ),
+
+//                 const SizedBox(height: 18),
+
+//                 _resultRow(
+//                   "Completed Classes",
+//                   totalClasses > 0
+//                       ? "$completedClasses / $totalClasses"
+//                       : "$completedClasses",
+//                 ),
+
+//                 const Divider(height: 20),
+
+//                 _resultRow(
+//                   "Total Teaching Hours",
+//                   "${totalHours.toStringAsFixed(2)} hours",
+//                 ),
+
+//                 const Divider(height: 20),
+
+//                 _resultRow(
+//                   "Hourly Rate",
+//                   "Rs. ${hourlyRate.toStringAsFixed(2)}",
+//                 ),
+
+//                 const Divider(height: 20),
+
+//                 _resultRow(
+//                   "Total Course Fee",
+//                   "Rs. ${totalFee.toStringAsFixed(2)}",
+//                   isHighlighted: true,
+//                 ),
+
+//                 const SizedBox(height: 14),
+
+//                 Container(
+//                   padding: const EdgeInsets.all(12),
+//                   decoration: BoxDecoration(
+//                     color: Colors.teal.shade50,
+//                     borderRadius: BorderRadius.circular(10),
+//                   ),
+//                   child: const Row(
+//                     children: [
+//                       Icon(
+//                         Icons.verified_rounded,
+//                         color: Color(0xFF00695C),
+//                         size: 19,
+//                       ),
+//                       SizedBox(width: 8),
+//                       Expanded(
+//                         child: Text(
+//                           "Your course has been successfully completed.",
+//                           style: TextStyle(
+//                             color: Color(0xFF00695C),
+//                             fontSize: 12,
+//                             fontWeight: FontWeight.w600,
+//                           ),
+//                         ),
+//                       ),
+//                     ],
+//                   ),
+//                 ),
+//               ],
+//             ),
+//           ),
+
+//           actions: [
+//             ElevatedButton(
+//               style: ElevatedButton.styleFrom(
+//                 backgroundColor: primaryColor,
+//                 foregroundColor: Colors.white,
+//                 shape: RoundedRectangleBorder(
+//                   borderRadius: BorderRadius.circular(10),
+//                 ),
+//               ),
+//               onPressed: () {
+//                 Navigator.pop(dialogContext);
+//               },
+//               child: const Text("Done"),
+//             ),
+//           ],
+//         );
+//       },
+//     );
+//   }
+
+//   // =========================================================
+//   // RESULT ROW
+//   // =========================================================
+
+//   Widget _resultRow(
+//     String title,
+//     String value, {
+//     bool isHighlighted = false,
+//   }) {
+//     return Row(
+//       children: [
+//         Expanded(
+//           child: Text(
+//             title,
+//             style: TextStyle(
+//               fontSize: 12,
+//               color: Colors.grey.shade600,
+//               fontWeight: FontWeight.w500,
+//             ),
+//           ),
+//         ),
+//         const SizedBox(width: 8),
+//         Flexible(
+//           child: Text(
+//             value,
+//             textAlign: TextAlign.end,
+//             style: TextStyle(
+//               fontSize: 13,
+//               color: isHighlighted
+//                   ? primaryColor
+//                   : Colors.black87,
+//               fontWeight: FontWeight.bold,
+//             ),
+//           ),
+//         ),
+//       ],
+//     );
+//   }
+
+//   // =========================================================
+//   // SHOW MESSAGE
+//   // =========================================================
+
+//   void _showMessage(
+//     String message, {
+//     required bool isError,
+//     int duration = 4,
+//   }) {
+//     if (!mounted) return;
+
+//     ScaffoldMessenger.of(context)
+//       ..hideCurrentSnackBar()
+//       ..showSnackBar(
+//         SnackBar(
+//           content: Text(message),
+//           backgroundColor:
+//               isError ? Colors.red.shade700 : Colors.green,
+//           behavior: SnackBarBehavior.floating,
+//           duration: Duration(seconds: duration),
+//         ),
+//       );
+//   }
+
+//   // =========================================================
+//   // GET STUDENT INITIALS
+//   // =========================================================
+
+//   String _getInitials(String name) {
+//     if (name.trim().isEmpty) return "S";
+
+//     final parts = name.trim().split(RegExp(r'\s+'));
+
+//     if (parts.length >= 2) {
+//       return "${parts[0][0]}${parts[1][0]}".toUpperCase();
+//     }
+
+//     return parts[0][0].toUpperCase();
+//   }
+
+//   // =========================================================
+//   // FORMAT DATE
+//   // =========================================================
+
+//   String _formatDate(String value) {
+//     if (value.isEmpty || value == "null") {
+//       return "";
+//     }
+
+//     try {
+//       final date = DateTime.parse(
+//         value.length >= 10
+//             ? value.substring(0, 10)
+//             : value,
+//       );
+
+//       return "${date.day.toString().padLeft(2, '0')}/"
+//           "${date.month.toString().padLeft(2, '0')}/"
+//           "${date.year}";
+//     } catch (_) {
+//       return value;
+//     }
+//   }
+
+//   // =========================================================
+//   // BUILD COURSE CARD
+//   // =========================================================
+
+//   Widget _buildCourseCard(dynamic data) {
+//     if (data is! Map) {
+//       return const SizedBox.shrink();
+//     }
+
+//     final item = data;
+
+//     final int studentId = _getStudentId(item);
+//     final int courseId = _getCourseId(item);
+
+//     final String studentName = _getString(
+//       item['student_name'] ??
+//           item['studentName'] ??
+//           item['StudentName'],
+//       "Student Name",
+//     );
+
+//     final String courseName = _getString(
+//       item['course_name'] ??
+//           item['courseName'] ??
+//           item['CourseName'],
+//       "Course Name",
+//     );
+
+//     final bool isCompleted = _getBool(
+//       item['is_completed'] ??
+//           item['isCompleted'] ??
+//           item['IsCompleted'],
+//     );
+
+//     final String grade = _getString(
+//       item['grade'] ??
+//           item['Grade'],
+//     );
+
+//     final String completedDate = _getString(
+//       item['completed_date'] ??
+//           item['completedDate'] ??
+//           item['CompletedDate'],
+//     );
+
+//     final String formattedDate =
+//         _formatDate(completedDate);
+
+//     return Container(
+//       margin: const EdgeInsets.only(bottom: 16),
+//       padding: const EdgeInsets.all(16),
+//       decoration: BoxDecoration(
+//         color: Colors.white,
+//         borderRadius: BorderRadius.circular(16),
+//         border: Border.all(
+//           color: Colors.grey.shade200,
+//         ),
+//         boxShadow: [
+//           BoxShadow(
+//             color: Colors.black.withOpacity(0.035),
+//             blurRadius: 9,
+//             offset: const Offset(0, 3),
+//           ),
+//         ],
+//       ),
+
+//       child: Column(
+//         crossAxisAlignment: CrossAxisAlignment.start,
+//         children: [
+//           // STUDENT INFORMATION
+
+//           Row(
+//             children: [
+//               Container(
+//                 height: 46,
+//                 width: 46,
+//                 decoration: BoxDecoration(
+//                   color: Colors.indigo.shade50,
+//                   borderRadius: BorderRadius.circular(25),
+//                 ),
+//                 child: Center(
+//                   child: Text(
+//                     _getInitials(studentName),
+//                     style: TextStyle(
+//                       color: Colors.indigo.shade700,
+//                       fontWeight: FontWeight.bold,
+//                       fontSize: 15,
+//                     ),
+//                   ),
+//                 ),
+//               ),
+
+//               const SizedBox(width: 12),
+
+//               Expanded(
+//                 child: Column(
+//                   crossAxisAlignment:
+//                       CrossAxisAlignment.start,
+//                   children: [
+//                     Text(
+//                       studentName,
+//                       maxLines: 1,
+//                       overflow: TextOverflow.ellipsis,
+//                       style: const TextStyle(
+//                         fontSize: 16,
+//                         fontWeight: FontWeight.bold,
+//                         color: Colors.black87,
+//                       ),
+//                     ),
+
+//                     const SizedBox(height: 4),
+
+//                     Row(
+//                       children: [
+//                         Icon(
+//                           Icons.menu_book_outlined,
+//                           size: 14,
+//                           color: Colors.grey.shade600,
+//                         ),
+//                         const SizedBox(width: 5),
+//                         Expanded(
+//                           child: Text(
+//                             courseName,
+//                             maxLines: 1,
+//                             overflow: TextOverflow.ellipsis,
+//                             style: TextStyle(
+//                               fontSize: 12,
+//                               color: Colors.grey.shade600,
+//                             ),
+//                           ),
+//                         ),
+//                       ],
+//                     ),
+//                   ],
+//                 ),
+//               ),
+
+//               const SizedBox(width: 6),
+
+//               _buildStatusBadge(isCompleted),
+//             ],
+//           ),
+
+//           // COMPLETED COURSE DETAILS
+
+//           if (isCompleted &&
+//               (grade.isNotEmpty ||
+//                   formattedDate.isNotEmpty)) ...[
+//             const SizedBox(height: 13),
+
+//             Wrap(
+//               spacing: 8,
+//               runSpacing: 8,
+//               children: [
+//                 if (grade.isNotEmpty)
+//                   _buildInfoChip(
+//                     icon: Icons.star,
+//                     text: "Grade: $grade",
+//                     background: Colors.amber.shade50,
+//                     foreground: Colors.amber.shade800,
+//                   ),
+
+//                 if (formattedDate.isNotEmpty)
+//                   _buildInfoChip(
+//                     icon: Icons.check_box_outlined,
+//                     text: "Done: $formattedDate",
+//                     background: Colors.teal.shade50,
+//                     foreground: const Color(0xFF00695C),
+//                   ),
+//               ],
+//             ),
+//           ],
+
+//           const Padding(
+//             padding: EdgeInsets.symmetric(vertical: 13),
+//             child: Divider(height: 1),
+//           ),
+
+//           // ACTION BUTTON
+
+//           SizedBox(
+//             width: double.infinity,
+//             child: isCompleted
+//                 ? Container(
+//                     padding: const EdgeInsets.symmetric(
+//                       vertical: 13,
+//                     ),
+//                     decoration: BoxDecoration(
+//                       color: Colors.teal.shade50,
+//                       borderRadius: BorderRadius.circular(10),
+//                       border: Border.all(
+//                         color: Colors.teal.shade200,
+//                       ),
+//                     ),
+//                     child: const Row(
+//                       mainAxisAlignment:
+//                           MainAxisAlignment.center,
+//                       children: [
+//                         Icon(
+//                           Icons.check_circle_outline,
+//                           color: Color(0xFF00695C),
+//                           size: 17,
+//                         ),
+//                         SizedBox(width: 7),
+//                         Flexible(
+//                           child: Text(
+//                             "Course Completed Successfully",
+//                             style: TextStyle(
+//                               color: Color(0xFF00695C),
+//                               fontWeight: FontWeight.bold,
+//                               fontSize: 13,
+//                             ),
+//                           ),
+//                         ),
+//                       ],
+//                     ),
+//                   )
+//                 : ElevatedButton(
+//                     style: ElevatedButton.styleFrom(
+//                       backgroundColor: primaryColor,
+//                       disabledBackgroundColor:
+//                           Colors.grey.shade400,
+//                       elevation: 0,
+//                       padding: const EdgeInsets.symmetric(
+//                         vertical: 13,
+//                       ),
+//                       shape: RoundedRectangleBorder(
+//                         borderRadius: BorderRadius.circular(10),
+//                       ),
+//                     ),
+
+//                     onPressed: isSubmitting ||
+//                             studentId <= 0 ||
+//                             courseId <= 0
+//                         ? null
+//                         : () => _showMarkDoneDialog(
+//                               studentId,
+//                               courseId,
+//                               courseName,
+//                             ),
+
+//                     child: isSubmitting
+//                         ? const SizedBox(
+//                             height: 19,
+//                             width: 19,
+//                             child: CircularProgressIndicator(
+//                               strokeWidth: 2,
+//                               color: Colors.white,
+//                             ),
+//                           )
+//                         : const Row(
+//                             mainAxisAlignment:
+//                                 MainAxisAlignment.center,
+//                             children: [
+//                               Icon(
+//                                 Icons.check,
+//                                 color: Colors.white,
+//                                 size: 17,
+//                               ),
+//                               SizedBox(width: 7),
+//                               Text(
+//                                 "Complete Course",
+//                                 style: TextStyle(
+//                                   color: Colors.white,
+//                                   fontWeight: FontWeight.bold,
+//                                   fontSize: 13,
+//                                 ),
+//                               ),
+//                             ],
+//                           ),
+//                   ),
+//           ),
+//         ],
+//       ),
+//     );
+//   }
+
+//   // =========================================================
+//   // STATUS BADGE
+//   // =========================================================
+
+//   Widget _buildStatusBadge(bool isCompleted) {
+//     final Color color = isCompleted
+//         ? const Color(0xFF00695C)
+//         : Colors.orange;
+
+//     return Container(
+//       padding: const EdgeInsets.symmetric(
+//         horizontal: 10,
+//         vertical: 6,
+//       ),
+//       decoration: BoxDecoration(
+//         color: isCompleted
+//             ? Colors.teal.shade50
+//             : Colors.orange.shade50,
+//         borderRadius: BorderRadius.circular(20),
+//       ),
+//       child: Row(
+//         mainAxisSize: MainAxisSize.min,
+//         children: [
+//           Icon(
+//             isCompleted
+//                 ? Icons.check_circle
+//                 : Icons.hourglass_empty,
+//             size: 12,
+//             color: color,
+//           ),
+//           const SizedBox(width: 4),
+//           Text(
+//             isCompleted ? "Completed" : "Active",
+//             style: TextStyle(
+//               color: color,
+//               fontSize: 11,
+//               fontWeight: FontWeight.bold,
+//             ),
+//           ),
+//         ],
+//       ),
+//     );
+//   }
+
+//   // =========================================================
+//   // INFORMATION CHIP
+//   // =========================================================
+
+//   Widget _buildInfoChip({
+//     required IconData icon,
+//     required String text,
+//     required Color background,
+//     required Color foreground,
+//   }) {
+//     return Container(
+//       padding: const EdgeInsets.symmetric(
+//         horizontal: 10,
+//         vertical: 6,
+//       ),
+//       decoration: BoxDecoration(
+//         color: background,
+//         borderRadius: BorderRadius.circular(8),
+//       ),
+//       child: Row(
+//         mainAxisSize: MainAxisSize.min,
+//         children: [
+//           Icon(
+//             icon,
+//             size: 14,
+//             color: foreground,
+//           ),
+//           const SizedBox(width: 5),
+//           Text(
+//             text,
+//             style: TextStyle(
+//               fontSize: 12,
+//               fontWeight: FontWeight.bold,
+//               color: foreground,
+//             ),
+//           ),
+//         ],
+//       ),
+//     );
+//   }
+
+//   // =========================================================
+//   // EMPTY STATE
+//   // =========================================================
+
+//   Widget _buildEmptyState() {
+//     return Center(
+//       child: Padding(
+//         padding: const EdgeInsets.symmetric(
+//           horizontal: 25,
+//           vertical: 35,
+//         ),
+//         child: Column(
+//           mainAxisSize: MainAxisSize.min,
+//           children: [
+//             Icon(
+//               Icons.menu_book_outlined,
+//               size: 60,
+//               color: Colors.grey.shade400,
+//             ),
+
+//             const SizedBox(height: 14),
+
+//             Text(
+//               "No courses found",
+//               style: TextStyle(
+//                 fontSize: 16,
+//                 color: Colors.grey.shade700,
+//                 fontWeight: FontWeight.w600,
+//               ),
+//             ),
+
+//             const SizedBox(height: 13),
+
+//             ElevatedButton.icon(
+//               onPressed: fetchCoursesForMarkDone,
+//               icon: const Icon(Icons.refresh),
+//               label: const Text("Refresh"),
+//               style: ElevatedButton.styleFrom(
+//                 backgroundColor: primaryColor,
+//                 foregroundColor: Colors.white,
+//               ),
+//             ),
+//           ],
+//         ),
+//       ),
+//     );
+//   }
+
+//   // =========================================================
+//   // BUILD
+//   // =========================================================
+
+//   @override
+//   Widget build(BuildContext context) {
+//     return Scaffold(
+//       backgroundColor: backgroundColor,
+
+//       appBar: AppBar(
+//         backgroundColor: Colors.white,
+//         elevation: 0,
+//         centerTitle: true,
+
+//         leading: IconButton(
+//           icon: const Icon(
+//             Icons.arrow_back_ios_new,
+//             color: Colors.black87,
+//             size: 20,
+//           ),
+//           onPressed: () {
+//             Navigator.pop(context);
+//           },
+//         ),
+
+//         title: Row(
+//           mainAxisSize: MainAxisSize.min,
+//           children: [
+//             Container(
+//               height: 28,
+//               width: 28,
+//               decoration: BoxDecoration(
+//                 color: Colors.teal.shade50,
+//                 borderRadius: BorderRadius.circular(6),
+//               ),
+//               child: const Icon(
+//                 Icons.school,
+//                 color: Color(0xFF00695C),
+//                 size: 18,
+//               ),
+//             ),
+
+//             const SizedBox(width: 8),
+
+//             const Text(
+//               "House of Tutor",
+//               style: TextStyle(
+//                 color: Colors.black87,
+//                 fontSize: 16,
+//                 fontWeight: FontWeight.bold,
+//               ),
+//             ),
+//           ],
+//         ),
+//       ),
+
+//       body: SafeArea(
+//         child: Column(
+//           crossAxisAlignment: CrossAxisAlignment.start,
+//           children: [
+//             // HEADER
+
+//             const Padding(
+//               padding: EdgeInsets.fromLTRB(16, 16, 16, 4),
+//               child: Text(
+//                 "Mark Course Status",
+//                 style: TextStyle(
+//                   fontSize: 22,
+//                   fontWeight: FontWeight.bold,
+//                   color: Colors.black87,
+//                 ),
+//               ),
+//             ),
+
+//             Padding(
+//               padding: const EdgeInsets.symmetric(
+//                 horizontal: 16,
+//               ),
+//               child: Text(
+//                 "Finalize your courses after completing all required classes.",
+//                 style: TextStyle(
+//                   fontSize: 13,
+//                   color: Colors.grey.shade600,
+//                 ),
+//               ),
+//             ),
+
+//             const SizedBox(height: 16),
+
+//             // COURSE LIST
+
+//             Expanded(
+//               child: isLoading
+//                   ? Center(
+//                       child: CircularProgressIndicator(
+//                         color: primaryColor,
+//                       ),
+//                     )
+//                   : coursesList.isEmpty
+//                       ? RefreshIndicator(
+//                           color: primaryColor,
+//                           onRefresh: fetchCoursesForMarkDone,
+//                           child: ListView(
+//                             physics:
+//                                 const AlwaysScrollableScrollPhysics(),
+//                             children: [
+//                               SizedBox(
+//                                 height:
+//                                     MediaQuery.of(context).size.height *
+//                                         0.40,
+//                                 child: _buildEmptyState(),
+//                               ),
+//                             ],
+//                           ),
+//                         )
+//                       : RefreshIndicator(
+//                           color: primaryColor,
+//                           onRefresh: fetchCoursesForMarkDone,
+//                           child: ListView.builder(
+//                             physics:
+//                                 const AlwaysScrollableScrollPhysics(),
+//                             padding: const EdgeInsets.symmetric(
+//                               horizontal: 16,
+//                               vertical: 4,
+//                             ),
+//                             itemCount: coursesList.length,
+//                             itemBuilder: (context, index) {
+//                               return _buildCourseCard(
+//                                 coursesList[index],
+//                               );
+//                             },
+//                           ),
+//                         ),
+//             ),
+//           ],
+//         ),
+//       ),
+//     );
+//   }
+// }
