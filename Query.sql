@@ -1069,4 +1069,39 @@ GO
 
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_Notification_User' AND object_id = OBJECT_ID('dbo.InApp_Notification'))
     CREATE INDEX IX_Notification_User ON dbo.InApp_Notification(user_id, is_read, created_date);
-GOs
+GO
+
+
+
+Select * from Course
+Select * from Course_Topic
+
+
+
+
+
+
+
+
+
+
+INSERT INTO Course_Topic (
+    course_id,
+    topic_name,
+    description,
+    topic_order,
+    status,
+    created_date
+)
+VALUES
+    (7, 'Functions and Graphs', 'Review of domain, range, transformations, and elementary functions.', 1, 'Active', GETDATE()),
+    (7, 'Limits and Continuity', 'Left- and right-hand limits, limit laws, squeeze theorem, and continuity.', 2, 'Active', GETDATE()),
+    (7, 'Derivatives and Rates of Change', 'Definition of the derivative, tangent lines, and instantaneous velocity.', 3, 'Active', GETDATE()),
+    (7, 'Differentiation Rules', 'Power, product, quotient, and chain rules for algebraic and trig functions.', 4, 'Active', GETDATE()),
+    (7, 'Implicit and Logarithmic Differentiation', 'Differentiating implicitly defined curves, exponentials, and logarithms.', 5, 'Active', GETDATE()),
+    (7, 'Applications of Derivatives', 'Related rates, linear approximations, L’Hopital’s rule, and optimization.', 6, 'Active', GETDATE()),
+    (7, 'Curve Sketching and Mean Value Theorem', 'Rolle’s theorem, MVT, extrema, concavity, and asymptotes.', 7, 'Active', GETDATE()),
+    (7, 'Integrals and Antiderivatives', 'Indefinite integrals, Riemann sums, and the Fundamental Theorem of Calculus.', 8, 'Active', GETDATE()),
+    (7, 'Integration Techniques', 'U-substitution, integration by parts, partial fractions, and trig integrals.', 9, 'Active', GETDATE()),
+    (7, 'Applications of Integration', 'Area between curves, volumes of revolution, arc length, and improper integrals.', 10, 'Active', GETDATE());
+
